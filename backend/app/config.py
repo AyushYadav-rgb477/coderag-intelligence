@@ -1,0 +1,40 @@
+"""Application settings, loaded from environment variables."""
+
+from pathlib import Path
+from typing import Literal
+
+from pydantic import field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+class Settings(BaseSettings):
+    """Typed settings with safe defaults for local development.
+
+    Values come from environment variables first, then from the ``.env`` file in the project
+    root. Every variable starts with ``CODERAG_``. Keep ``.env.example`` in step with this
+    class; a test compares them.
+    """
+
+    model_config = SettingsConfigDict(
+        env_prefix="CODERAG_",
+        env_file=PROJECT_ROOT / ".env",
+        env_file_encoding="utf-8",
+        # Treat "NAME=" as not set. An empty path would otherwise mean the project root.
+        env_ignore_empty=True,
+        # The same .env file may also hold variables for other tools, such as Docker Compose.
+        extra="ignore",
+        frozen=True,
+        # Run validators on defaults too, so the default data_dir becomes absolute.
+        validate_default=True,
+    )
+
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    data_dir: Path = Path(".data")
+
+    @field_validator("data_dir", mode="after")
+    @classmethod
+    def resolve_data_dir(cls, value: Path) -> Path:
+        """Resolve relative paths from the project root, not the current directory."""
+        return (PROJECT_ROOT / value).resolve()
