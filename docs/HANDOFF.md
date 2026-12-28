@@ -19,6 +19,7 @@ Replace outdated content here instead of appending a history.
 - Made the repository public.
 - Protected `main`: pull requests required, no deletion, no bypass.
 - Allowed merge commits only, and blocked force pushes on every branch.
+- Turned on GitHub secret scanning and push protection.
 - Created milestones M0 to M14, including M6.5, and the first six M0 issues.
 - Merged the shared context files (issue 1).
 - Merged the Git and GitHub workflow rules (issue 8).
@@ -78,13 +79,10 @@ Run the [backend checks](../README.md#backend-checks) and
   so the owner needs to check the account's limits page before a model is chosen.
 - Local LLM speed on the owner's CPU-only machine has not been measured.
 - Free cloud hosting for the full stack has not been verified.
-- GitHub's own secret scanning and push protection are off. Gitleaks scans in CI, but only after
-  a push. The owner has not decided whether to turn the GitHub features on.
 
 ## Decisions requiring owner approval
 
 - Review and merge of the issue 6 pull request.
-- Whether to turn on GitHub secret scanning and push protection.
 - The interface sketch in the original plan shows an Evaluation page, but the task list does
   not include one. It is not in the roadmap unless the owner adds it.
 

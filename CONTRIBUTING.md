@@ -88,4 +88,6 @@ features, documentation or other changes.
 - Force pushes are blocked on every branch.
 - Review comments must be resolved before merging.
 - Nobody can bypass these rules, including administrators.
+- Push protection rejects pushes that contain a recognized secret. Remove the secret instead of
+  bypassing the block.
 - The `Backend`, `Frontend` and `Secret scan` checks must pass on an up-to-date branch.
