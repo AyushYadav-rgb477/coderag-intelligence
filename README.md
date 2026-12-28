@@ -25,7 +25,7 @@ Settings are optional. To change them, copy the example file and edit the copy:
 Copy-Item ..\.env.example ..\.env
 ```
 
-### Checks
+### Backend checks
 
 Run these from `backend`:
 
@@ -37,6 +37,32 @@ Run these from `backend`:
 | Types | `uv run mypy` |
 
 The tests need no GPU, API key or network access. `uv run ruff format` fixes formatting.
+
+## Frontend setup
+
+You need [Node.js](https://nodejs.org/) 26.2 or a later 26 release.
+
+Run these commands in PowerShell from the project root:
+
+```powershell
+cd frontend
+npm ci
+npm run dev
+```
+
+Then open <http://localhost:5173>. Press `Ctrl+C` to stop the server. If PowerShell says that
+running scripts is disabled, use `npm.cmd` instead of `npm`.
+
+### Frontend checks
+
+Run these from `frontend`:
+
+| Check | Command |
+|---|---|
+| Tests | `npm test` |
+| Lint | `npm run lint` |
+| Types | `npm run typecheck` |
+| Production build | `npm run build` |
 
 ## Documentation
 
