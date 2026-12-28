@@ -6,11 +6,11 @@ Replace outdated content here instead of appending a history.
 ## Current project state
 
 - **Milestone:** M0, project foundation
-- **Issue:** [Issue 3, architecture and decision records](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/3)
-- **Branch:** `docs/architecture-and-adrs`
-- **Base commit on `main`:** `f24f5a9116916ae610d21457a1cb082071d29def`
+- **Issue:** [Issue 4, backend foundation](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/4)
+- **Branch:** `feat/backend-foundation`
+- **Base commit on `main`:** `ae519f19c9090c35dd26670d78290c924518803e`
 - **Latest commit and working tree:** run `git log -1` and `git status`
-- **Application code:** none yet
+- **Application code:** backend settings only (`backend/app/config.py`)
 
 ## Completed work
 
@@ -22,14 +22,17 @@ Replace outdated content here instead of appending a history.
 - Merged the shared context files (issue 1).
 - Merged the Git and GitHub workflow rules (issue 8).
 - Merged the requirements, roadmap and evaluation plan (issue 2).
-- Wrote the architecture document and eight decision records for issue 3.
+- Merged the architecture document and eight decision records (issue 3).
+- Set up the Python 3.12 backend project with typed settings and tests for issue 4.
 
 ## Modified files
 
-`docs/ARCHITECTURE.md`, `docs/decisions/`, `AGENTS.md`, `docs/PROGRESS.md` and `docs/HANDOFF.md`.
+`backend/`, `.env.example`, `README.md`, `docs/PROGRESS.md` and `docs/HANDOFF.md`.
 
 ## Implementation decisions
 
+- Settings use the `CODERAG_` prefix. A test keeps `.env.example` in step with the settings class.
+- mypy in strict mode checks types, because NFR-03 requires type checks.
 - Technical decisions are in [decisions/](decisions/README.md). The most important new one is
   reading source from Git objects without a checkout (ADR 0008).
 - `.gitattributes` stores and checks out text files with LF, because the owner's global Git
@@ -44,8 +47,8 @@ Replace outdated content here instead of appending a history.
 
 ## Checks
 
-This issue contains documentation only, so there are no automated tests. The pull request
-reports the checks that were run on links, line endings and committed content.
+Run the tests, lint, formatting and type checks from `backend` as described in the
+[README](../README.md#checks). The pull request reports the actual results.
 
 ## Verified facts (2026-12-27)
 
@@ -68,14 +71,14 @@ reports the checks that were run on links, line endings and committed content.
 
 ## Decisions requiring owner approval
 
-- Review and merge of the issue 3 pull request, which accepts the eight decision records.
+- Review and merge of the issue 4 pull request.
 - The interface sketch in the original plan shows an Evaluation page, but the task list does
   not include one. It is not in the roadmap unless the owner adds it.
 
 ## Recommended next task
 
-After issue 3 is merged, start
-[Issue 4, backend foundation](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/4).
+After issue 4 is merged, start
+[Issue 5, frontend foundation](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/5).
 
 ## Review requirements
 

@@ -1,0 +1,76 @@
+"""Tests for application settings."""
+
+import os
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from app.config import PROJECT_ROOT, Settings
+
+ENV_EXAMPLE = PROJECT_ROOT / ".env.example"
+
+
+@pytest.fixture(autouse=True)
+def isolated_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the developer's own variables and .env file from changing test results."""
+    for name in list(os.environ):
+        if name.upper().startswith("CODERAG_"):
+            monkeypatch.delenv(name)
+    monkeypatch.setitem(Settings.model_config, "env_file", None)
+
+
+def test_defaults_need_no_configuration() -> None:
+    settings = Settings()
+
+    assert settings.log_level == "INFO"
+    assert settings.data_dir == PROJECT_ROOT / ".data"
+
+
+def test_environment_overrides_env_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text("CODERAG_LOG_LEVEL=ERROR\nOTHER_TOOL_SETTING=x\n", encoding="utf-8")
+    monkeypatch.setitem(Settings.model_config, "env_file", env_file)
+    assert Settings().log_level == "ERROR"
+
+    monkeypatch.setenv("CODERAG_LOG_LEVEL", "DEBUG")
+    assert Settings().log_level == "DEBUG"
+
+
+def test_invalid_value_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CODERAG_LOG_LEVEL", "LOUD")
+
+    with pytest.raises(ValidationError, match="log_level"):
+        Settings()
+
+
+def test_relative_data_dir_ignores_current_directory(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CODERAG_DATA_DIR", "storage")
+
+    assert Settings().data_dir == PROJECT_ROOT / "storage"
+
+
+def test_absolute_data_dir_is_kept(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("CODERAG_DATA_DIR", str(tmp_path))
+
+    assert Settings().data_dir == tmp_path.resolve()
+
+
+def test_empty_value_uses_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CODERAG_DATA_DIR", "")
+
+    assert Settings().data_dir == PROJECT_ROOT / ".data"
+
+
+def test_env_example_matches_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    lines = ENV_EXAMPLE.read_text(encoding="utf-8").splitlines()
+    documented = {line.split("=", 1)[0] for line in lines if line and not line.startswith("#")}
+    expected = {f"CODERAG_{name.upper()}" for name in Settings.model_fields}
+    assert documented == expected
+
+    defaults = Settings()
+    monkeypatch.setitem(Settings.model_config, "env_file", ENV_EXAMPLE)
+    assert Settings() == defaults
