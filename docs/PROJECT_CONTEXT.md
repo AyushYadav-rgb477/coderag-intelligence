@@ -1,7 +1,7 @@
 # CodeRAG Intelligence: Project Context
 
 This is the complete background for the project. It combines the owner's original
-master context with the amendments the owner approved on 2026-12-27.
+master context with the amendments the owner has approved.
 Amended passages are marked **[Amended]** and listed in [section 22](#22-approved-amendments).
 
 Working rules for AI assistants are in [AGENTS.md](../AGENTS.md).
@@ -318,13 +318,16 @@ after it goes through feature branches and pull requests.
 - Reference the relevant issue in pull requests.
 - Run tests and lint checks before requesting a merge.
 - Keep `main` stable, and do not push to it directly.
-- Do not force-push, merge, delete branches or perform destructive operations without the
-  owner's approval.
+- Do not merge, delete branches or perform destructive operations without the owner's
+  approval.
+- **[Amended]** Use one pull request per issue, merge only with merge commits, and never
+  force-push any branch.
 - Do not add AI co-author trailers or automated AI attribution to commits or
   **[Amended]** pull requests.
 
 **[Amended]** `main` is protected: pull requests are required, force pushes and deletion are
-blocked, and there is no administrator bypass. Reviewer approval is not required because
+blocked, and there is no administrator bypass. The full rules are in
+[CONTRIBUTING.md](../CONTRIBUTING.md). Reviewer approval is not required because
 this is an individual project. CI checks become required once issue 6 establishes them.
 
 ## 17. Shared project context
@@ -384,8 +387,8 @@ A task is complete only when:
 
 ## 22. Approved amendments
 
-The owner approved these changes to the original context on 2026-12-27. No planned feature
-was removed.
+The owner approved these changes to the original context on 2026-12-27, except where another
+date is given. No planned feature was removed.
 
 | Area | Change | Section |
 |---|---|---|
@@ -400,4 +403,5 @@ was removed.
 | Evaluation | Reranker measured, providers not mixed, planning starts in M0 | 9, 12 |
 | Roadmap | M6.5 added; M11 and M12 extend it | 13 |
 | Workflow | Branch protection rules; no AI attribution in pull requests either | 16 |
+| Merging | One pull request per issue, merge commits only, no force pushes (2026-12-28) | 16 |
 | Tracking | GitHub Issues and Milestones hold status | 17 |

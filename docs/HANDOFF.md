@@ -6,9 +6,9 @@ Replace outdated content here instead of appending a history.
 ## Current project state
 
 - **Milestone:** M0, project foundation
-- **Issue:** [Issue 1, shared AI context](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/1)
-- **Branch:** `docs/shared-ai-context`
-- **Base commit on `main`:** `424a8139236ef4ff1b8c817a1fbd502ad62af5c7`
+- **Issue:** [Issue 8, Git and GitHub workflow rules](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/8)
+- **Branch:** `docs/git-workflow-rules`
+- **Base commit on `main`:** `de0642dbe2ec87a6b871997bea291fe8967f11d5`
 - **Latest commit and working tree:** run `git log -1` and `git status`
 - **Application code:** none yet
 
@@ -16,20 +16,24 @@ Replace outdated content here instead of appending a history.
 
 - Created the bootstrap commit with the MIT License and `.gitignore`.
 - Made the repository public.
-- Protected `main`: pull requests required, no force pushes, no deletion, no bypass.
-- Created milestones M0 to M14, including M6.5, and the six M0 issues.
-- Wrote the shared context files for issue 1.
+- Protected `main`: pull requests required, no deletion, no bypass.
+- Allowed merge commits only, and blocked force pushes on every branch.
+- Created milestones M0 to M14, including M6.5, and the first six M0 issues.
+- Merged the shared context files (issue 1).
+- Wrote the Git and GitHub workflow rules for issue 8.
 
 ## Modified files
 
-`.gitattributes`, `AGENTS.md`, `CLAUDE.md`, `docs/PROJECT_CONTEXT.md`, `docs/PROGRESS.md` and
-`docs/HANDOFF.md`.
+`CONTRIBUTING.md`, `AGENTS.md`, `CLAUDE.md`, `docs/PROJECT_CONTEXT.md` and `docs/HANDOFF.md`.
 
 ## Implementation decisions
 
 - `.gitattributes` stores and checks out text files with LF, because the owner's global Git
   setting converts line endings on Windows.
-- Shared rules live only in `AGENTS.md`. `CLAUDE.md` imports them.
+- Git rules live in `CONTRIBUTING.md` and other shared AI rules in `AGENTS.md`. `CLAUDE.md`
+  imports both.
+- The issue 1 pull request was squash-merged before the merge-commit rule existed. It stays
+  that way, because changing it would require rewriting history.
 - Owner-approved changes to the original context are marked in `PROJECT_CONTEXT.md`.
 
 ## Checks
@@ -56,11 +60,11 @@ reports the checks that were run on links, line endings and committed content.
 
 ## Decisions requiring owner approval
 
-- Review and merge of the issue 1 pull request.
+- Review and merge of the issue 8 pull request.
 
 ## Recommended next task
 
-After issue 1 is merged, start
+After issue 8 is merged, start
 [Issue 2, requirements, roadmap and evaluation plan](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/2).
 
 ## Review requirements

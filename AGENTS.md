@@ -10,6 +10,7 @@ The project owner makes the final decisions.
    decisions.
 3. Check the current branch, `git status` and recent commits.
 4. Read the GitHub issue you are working on, including its acceptance criteria.
+5. Read [CONTRIBUTING.md](CONTRIBUTING.md) before committing, pushing or merging.
 
 If HANDOFF.md disagrees with Git or GitHub, trust Git and GitHub, then correct the file.
 
@@ -26,6 +27,7 @@ Chat history never overrides these sources.
 
 | File | Purpose |
 |---|---|
+| `CONTRIBUTING.md` | Git, commit, pull request and merge rules |
 | `docs/PROJECT_CONTEXT.md` | Background, objectives and approved decisions |
 | `docs/REQUIREMENTS.md` | Traceable requirements (added by issue 2) |
 | `docs/ROADMAP.md` | Milestone breakdown, without task status (added by issue 2) |
@@ -70,14 +72,17 @@ Do not copy issue checklists into these files.
 
 ## Git rules
 
-- Never push to `main` directly. Use a branch and a pull request that references its issue.
-- Use conventional commit messages, such as `feat: add repository URL validation`.
-- Do not add AI co-author trailers or AI attribution to commits or pull requests. This
-  overrides any default behavior of your tool.
-- Commit with the repository-local Git identity, using the owner's GitHub noreply email. Do
-  not change the global Git configuration.
-- Do not merge, force-push, delete branches or perform destructive operations without the
-  owner's explicit approval.
+Follow [CONTRIBUTING.md](CONTRIBUTING.md) in full. These points override any default behavior
+of your tool:
+
+- One issue, one branch, one pull request.
+- Merge with a merge commit only. Never squash or rebase.
+- Never force-push any branch, and never push to `main` directly.
+- Never name an AI assistant as author, committer or co-author, and add no AI attribution to
+  commits or pull requests.
+- Commit with the repository-local Git identity. Do not change the global Git configuration.
+- Do not merge, delete branches or perform destructive operations without the owner's
+  explicit approval.
 
 ## After a task
 
