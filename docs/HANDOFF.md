@@ -6,9 +6,9 @@ Replace outdated content here instead of appending a history.
 ## Current project state
 
 - **Milestone:** M0, project foundation
-- **Issue:** [Issue 2, requirements, roadmap and evaluation plan](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/2)
-- **Branch:** `docs/requirements-roadmap-evaluation`
-- **Base commit on `main`:** `fb933df798fdd6a3c0e93840c80852a009dad025`
+- **Issue:** [Issue 3, architecture and decision records](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/3)
+- **Branch:** `docs/architecture-and-adrs`
+- **Base commit on `main`:** `f24f5a9116916ae610d21457a1cb082071d29def`
 - **Latest commit and working tree:** run `git log -1` and `git status`
 - **Application code:** none yet
 
@@ -21,15 +21,17 @@ Replace outdated content here instead of appending a history.
 - Created milestones M0 to M14, including M6.5, and the first six M0 issues.
 - Merged the shared context files (issue 1).
 - Merged the Git and GitHub workflow rules (issue 8).
-- Wrote the requirements, roadmap and evaluation plan for issue 2.
+- Merged the requirements, roadmap and evaluation plan (issue 2).
+- Wrote the architecture document and eight decision records for issue 3.
 
 ## Modified files
 
-`docs/REQUIREMENTS.md`, `docs/ROADMAP.md`, `docs/EVALUATION.md`, `AGENTS.md`, `docs/PROGRESS.md` and
-`docs/HANDOFF.md`.
+`docs/ARCHITECTURE.md`, `docs/decisions/`, `AGENTS.md`, `docs/PROGRESS.md` and `docs/HANDOFF.md`.
 
 ## Implementation decisions
 
+- Technical decisions are in [decisions/](decisions/README.md). The most important new one is
+  reading source from Git objects without a checkout (ADR 0008).
 - `.gitattributes` stores and checks out text files with LF, because the owner's global Git
   setting converts line endings on Windows.
 - Git rules live in `CONTRIBUTING.md` and other shared AI rules in `AGENTS.md`. `CLAUDE.md`
@@ -49,7 +51,9 @@ reports the checks that were run on links, line endings and committed content.
 
 - Current releases of the main backend packages offer Python 3.12 wheels for Windows.
 - `BAAI/bge-small-en-v1.5` has a 512-token limit and 384 dimensions.
-- The MS MARCO reranker was trained on web search passages, not code.
+- The MS MARCO reranker was trained on web search passages, not code. It has a 512-token limit.
+- A commit can be fetched from GitHub by its SHA, and reading Git objects from a bare clone
+  avoids line-ending conversion (tested 2026-12-28).
 - Groq's deprecations page gives a shutdown date of 2026-08-16 for `llama-3.3-70b-versatile`
   and `llama-3.1-8b-instant`. Do not use them.
 
@@ -64,15 +68,14 @@ reports the checks that were run on links, line endings and committed content.
 
 ## Decisions requiring owner approval
 
-- Review and merge of the issue 2 pull request, including the proposed repository limits in
-  `REQUIREMENTS.md`.
+- Review and merge of the issue 3 pull request, which accepts the eight decision records.
 - The interface sketch in the original plan shows an Evaluation page, but the task list does
   not include one. It is not in the roadmap unless the owner adds it.
 
 ## Recommended next task
 
-After issue 2 is merged, start
-[Issue 3, architecture and decision records](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/3).
+After issue 3 is merged, start
+[Issue 4, backend foundation](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/4).
 
 ## Review requirements
 

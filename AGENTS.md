@@ -32,8 +32,8 @@ Chat history never overrides these sources.
 | `docs/REQUIREMENTS.md` | Traceable requirements and proposed limits |
 | `docs/ROADMAP.md` | Milestone tasks, without their status |
 | `docs/EVALUATION.md` | Experiments, metrics and comparison rules |
-| `docs/ARCHITECTURE.md` | System design (added by issue 3) |
-| `docs/decisions/` | Architecture decision records (added by issue 3) |
+| `docs/ARCHITECTURE.md` | System design, trust boundaries and open questions |
+| `docs/decisions/` | Architecture decision records and their process |
 | `docs/PROGRESS.md` | Milestone summaries, links and last-updated commit SHA |
 | `docs/HANDOFF.md` | Current context for the next assistant or account |
 
