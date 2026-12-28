@@ -1,0 +1,25 @@
+# Architecture Decision Records
+
+Each record explains one important decision: the situation, the choice, the alternatives and the
+consequences.
+
+| ADR | Decision |
+|---|---|
+| [0001](0001-core-technology-stack.md) | Core technology stack |
+| [0002](0002-storage-responsibilities.md) | Separate storage responsibilities |
+| [0003](0003-networkx-for-dependency-graph.md) | NetworkX for the dependency graph |
+| [0004](0004-deployment-strategy.md) | Docker Compose deployment first |
+| [0005](0005-llm-provider-interface.md) | Provider-independent LLM interface |
+| [0006](0006-response-caching.md) | Response caching |
+| [0007](0007-chunking-and-identity.md) | Chunking and stable chunk identity |
+| [0008](0008-deterministic-source-extraction.md) | Deterministic source extraction |
+
+## Process
+
+1. Add a record when a decision is hard to reverse, affects several modules or changes a
+   technology. Use the next free number.
+2. Use these headings: Context, Decision, Alternatives, Consequences.
+3. The owner accepts a record by approving the pull request that adds it. The status **Accepted**
+   on `main` means that this has happened.
+4. Do not rewrite an accepted decision. Add a new record and change the old status to
+   **Superseded by** with a link. Corrections that keep the meaning are fine.
