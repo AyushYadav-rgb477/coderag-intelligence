@@ -51,10 +51,23 @@ Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/):
   author, committer or co-author, and add no AI attribution to commits or pull requests.
 - Never commit secrets. If one is pushed, revoke it immediately, then tell the owner.
 
+## Bug fixes
+
+Show that a test fails because of the bug before fixing it:
+
+1. Commit a test that reproduces the bug, push it and let CI finish. CI must fail because of
+   that test, not because of a lint, type or build error.
+2. Commit the fix, push it and let CI finish. The same test must pass.
+3. Name both commits, the test, and the file and line of the cause in the pull request.
+
+If a test is not practical, explain why in the pull request. Do not add deliberate failures to
+features, documentation or other changes.
+
 ## Pull requests
 
 - Give the pull request a conventional title and put `Closes #<issue>` in its description.
-- Describe what changed and why, the actual test results and any known limitations.
+- Fill in the pull request template with the observable change, the actual check results and any
+  known limitations.
 - Review the full diff yourself before asking for a review.
 - Keep the pull request small enough to review properly.
 - Merge only when required checks pass, review comments are resolved and the owner has
@@ -75,4 +88,4 @@ Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/):
 - Force pushes are blocked on every branch.
 - Review comments must be resolved before merging.
 - Nobody can bypass these rules, including administrators.
-- CI checks become required once the CI workflow issue is complete.
+- The `Backend`, `Frontend` and `Secret scan` checks must pass on an up-to-date branch.

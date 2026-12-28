@@ -5,10 +5,10 @@ Replace outdated content here instead of appending a history.
 
 ## Current project state
 
-- **Milestone:** M0, project foundation
-- **Issue:** [Issue 5, frontend foundation](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/5)
-- **Branch:** `feat/frontend-foundation`
-- **Base commit on `main`:** `2b9f977a34323c9a57c3282ab580fec68c64a071`
+- **Milestone:** M0, project foundation (last issue)
+- **Issue:** [Issue 6, CI and GitHub workflow](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/6)
+- **Branch:** `ci/github-workflow`
+- **Base commit on `main`:** `776b7a78f736d827b91b729689bd9018957c7de4`
 - **Latest commit and working tree:** run `git log -1` and `git status`
 - **Application code:** backend settings (`backend/app/config.py`) and a frontend starting page
   (`frontend/src/App.tsx`)
@@ -25,14 +25,21 @@ Replace outdated content here instead of appending a history.
 - Merged the requirements, roadmap and evaluation plan (issue 2).
 - Merged the architecture document and eight decision records (issue 3).
 - Merged the Python 3.12 backend project with typed settings and tests (issue 4).
-- Set up the React frontend project with a starting page and tests for issue 5.
+- Merged the React frontend project with a starting page and tests (issue 5).
+- Added CI, required checks, and issue and pull request templates for issue 6.
 
 ## Modified files
 
-`frontend/`, `README.md`, `docs/PROGRESS.md` and `docs/HANDOFF.md`.
+`.github/`, `CONTRIBUTING.md`, `README.md`, `docs/PROJECT_CONTEXT.md`, `docs/PROGRESS.md` and
+`docs/HANDOFF.md`.
 
 ## Implementation decisions
 
+- CI job names are required checks in the `Protect main` ruleset. Change both together.
+- GitHub Actions are pinned to commit SHAs, and Gitleaks is verified with a checksum.
+- The issue 6 pull request contains one deliberate failing commit and its revert. They prove that
+  a failed check blocks merging.
+- Bug fixes commit a failing test before the fix, as described in `CONTRIBUTING.md`.
 - TypeScript stays on 6.0. The current `typescript-eslint` release supports only versions below
   6.1, so check its supported range before upgrading to TypeScript 7.
 - The frontend uses npm and Node.js 26, the version it was tested with.
@@ -71,19 +78,20 @@ Run the [backend checks](../README.md#backend-checks) and
   so the owner needs to check the account's limits page before a model is chosen.
 - Local LLM speed on the owner's CPU-only machine has not been measured.
 - Free cloud hosting for the full stack has not been verified.
-- CI checks are not required on `main` until issue 6 adds them.
-- GitHub secret scanning and push protection are off. Issue 6 covers this decision.
+- GitHub's own secret scanning and push protection are off. Gitleaks scans in CI, but only after
+  a push. The owner has not decided whether to turn the GitHub features on.
 
 ## Decisions requiring owner approval
 
-- Review and merge of the issue 5 pull request.
+- Review and merge of the issue 6 pull request.
+- Whether to turn on GitHub secret scanning and push protection.
 - The interface sketch in the original plan shows an Evaluation page, but the task list does
   not include one. It is not in the roadmap unless the owner adds it.
 
 ## Recommended next task
 
-After issue 5 is merged, start
-[Issue 6, CI and GitHub workflow](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/6).
+After issue 6 is merged, confirm that M0 is complete and close its milestone. Then create the M1
+issues from the [roadmap](ROADMAP.md#m1-repository-ingestion-and-postgresql-metadata).
 
 ## Review requirements
 

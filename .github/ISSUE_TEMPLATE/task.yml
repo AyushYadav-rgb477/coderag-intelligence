@@ -1,0 +1,42 @@
+name: Task
+description: Plan a feature, documentation or maintenance change
+body:
+  - type: textarea
+    id: objective
+    attributes:
+      label: Objective
+      description: What should be true when this is done, and why?
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Conditions that can be checked, including failure cases and tests.
+      value: |
+        - [ ]
+    validations:
+      required: true
+  - type: textarea
+    id: out-of-scope
+    attributes:
+      label: Out of scope
+      description: Related work that this issue does not cover.
+    validations:
+      required: true
+  - type: input
+    id: roadmap
+    attributes:
+      label: Roadmap tasks and requirements
+      description: IDs from docs/ROADMAP.md and docs/REQUIREMENTS.md, if any.
+      placeholder: M1-T01, FR-ING-01, SEC-02
+  - type: input
+    id: dependencies
+    attributes:
+      label: Dependencies
+      description: Issues that must be finished first.
+  - type: input
+    id: branch
+    attributes:
+      label: Suggested branch
+      placeholder: feat/repository-ingestion
