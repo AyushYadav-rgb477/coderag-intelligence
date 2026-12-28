@@ -29,9 +29,9 @@ Chat history never overrides these sources.
 |---|---|
 | `CONTRIBUTING.md` | Git, commit, pull request and merge rules |
 | `docs/PROJECT_CONTEXT.md` | Background, objectives and approved decisions |
-| `docs/REQUIREMENTS.md` | Traceable requirements (added by issue 2) |
-| `docs/ROADMAP.md` | Milestone breakdown, without task status (added by issue 2) |
-| `docs/EVALUATION.md` | Experiments and metrics (added by issue 2) |
+| `docs/REQUIREMENTS.md` | Traceable requirements and proposed limits |
+| `docs/ROADMAP.md` | Milestone tasks, without their status |
+| `docs/EVALUATION.md` | Experiments, metrics and comparison rules |
 | `docs/ARCHITECTURE.md` | System design (added by issue 3) |
 | `docs/decisions/` | Architecture decision records (added by issue 3) |
 | `docs/PROGRESS.md` | Milestone summaries, links and last-updated commit SHA |

@@ -6,9 +6,9 @@ Replace outdated content here instead of appending a history.
 ## Current project state
 
 - **Milestone:** M0, project foundation
-- **Issue:** [Issue 8, Git and GitHub workflow rules](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/8)
-- **Branch:** `docs/git-workflow-rules`
-- **Base commit on `main`:** `de0642dbe2ec87a6b871997bea291fe8967f11d5`
+- **Issue:** [Issue 2, requirements, roadmap and evaluation plan](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/2)
+- **Branch:** `docs/requirements-roadmap-evaluation`
+- **Base commit on `main`:** `fb933df798fdd6a3c0e93840c80852a009dad025`
 - **Latest commit and working tree:** run `git log -1` and `git status`
 - **Application code:** none yet
 
@@ -20,11 +20,13 @@ Replace outdated content here instead of appending a history.
 - Allowed merge commits only, and blocked force pushes on every branch.
 - Created milestones M0 to M14, including M6.5, and the first six M0 issues.
 - Merged the shared context files (issue 1).
-- Wrote the Git and GitHub workflow rules for issue 8.
+- Merged the Git and GitHub workflow rules (issue 8).
+- Wrote the requirements, roadmap and evaluation plan for issue 2.
 
 ## Modified files
 
-`CONTRIBUTING.md`, `AGENTS.md`, `CLAUDE.md`, `docs/PROJECT_CONTEXT.md` and `docs/HANDOFF.md`.
+`docs/REQUIREMENTS.md`, `docs/ROADMAP.md`, `docs/EVALUATION.md`, `AGENTS.md`, `docs/PROGRESS.md` and
+`docs/HANDOFF.md`.
 
 ## Implementation decisions
 
@@ -32,6 +34,8 @@ Replace outdated content here instead of appending a history.
   setting converts line endings on Windows.
 - Git rules live in `CONTRIBUTING.md` and other shared AI rules in `AGENTS.md`. `CLAUDE.md`
   imports both.
+- The roadmap keeps all 131 tasks from the owner's original list. Later additions are marked
+  **Added**.
 - The issue 1 pull request was squash-merged before the merge-commit rule existed. It stays
   that way, because changing it would require rewriting history.
 - Owner-approved changes to the original context are marked in `PROJECT_CONTEXT.md`.
@@ -60,12 +64,15 @@ reports the checks that were run on links, line endings and committed content.
 
 ## Decisions requiring owner approval
 
-- Review and merge of the issue 8 pull request.
+- Review and merge of the issue 2 pull request, including the proposed repository limits in
+  `REQUIREMENTS.md`.
+- The interface sketch in the original plan shows an Evaluation page, but the task list does
+  not include one. It is not in the roadmap unless the owner adds it.
 
 ## Recommended next task
 
-After issue 8 is merged, start
-[Issue 2, requirements, roadmap and evaluation plan](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/2).
+After issue 2 is merged, start
+[Issue 3, architecture and decision records](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/3).
 
 ## Review requirements
 
