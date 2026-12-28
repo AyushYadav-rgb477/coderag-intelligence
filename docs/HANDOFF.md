@@ -6,11 +6,12 @@ Replace outdated content here instead of appending a history.
 ## Current project state
 
 - **Milestone:** M0, project foundation
-- **Issue:** [Issue 4, backend foundation](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/4)
-- **Branch:** `feat/backend-foundation`
-- **Base commit on `main`:** `ae519f19c9090c35dd26670d78290c924518803e`
+- **Issue:** [Issue 5, frontend foundation](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/5)
+- **Branch:** `feat/frontend-foundation`
+- **Base commit on `main`:** `2b9f977a34323c9a57c3282ab580fec68c64a071`
 - **Latest commit and working tree:** run `git log -1` and `git status`
-- **Application code:** backend settings only (`backend/app/config.py`)
+- **Application code:** backend settings (`backend/app/config.py`) and a frontend starting page
+  (`frontend/src/App.tsx`)
 
 ## Completed work
 
@@ -23,14 +24,18 @@ Replace outdated content here instead of appending a history.
 - Merged the Git and GitHub workflow rules (issue 8).
 - Merged the requirements, roadmap and evaluation plan (issue 2).
 - Merged the architecture document and eight decision records (issue 3).
-- Set up the Python 3.12 backend project with typed settings and tests for issue 4.
+- Merged the Python 3.12 backend project with typed settings and tests (issue 4).
+- Set up the React frontend project with a starting page and tests for issue 5.
 
 ## Modified files
 
-`backend/`, `.env.example`, `README.md`, `docs/PROGRESS.md` and `docs/HANDOFF.md`.
+`frontend/`, `README.md`, `docs/PROGRESS.md` and `docs/HANDOFF.md`.
 
 ## Implementation decisions
 
+- TypeScript stays on 6.0. The current `typescript-eslint` release supports only versions below
+  6.1, so check its supported range before upgrading to TypeScript 7.
+- The frontend uses npm and Node.js 26, the version it was tested with.
 - Settings use the `CODERAG_` prefix. A test keeps `.env.example` in step with the settings class.
 - mypy in strict mode checks types, because NFR-03 requires type checks.
 - Technical decisions are in [decisions/](decisions/README.md). The most important new one is
@@ -47,8 +52,8 @@ Replace outdated content here instead of appending a history.
 
 ## Checks
 
-Run the tests, lint, formatting and type checks from `backend` as described in the
-[README](../README.md#checks). The pull request reports the actual results.
+Run the [backend checks](../README.md#backend-checks) and
+[frontend checks](../README.md#frontend-checks) as described in the README. The pull request reports the actual results.
 
 ## Verified facts (2026-12-27)
 
@@ -71,14 +76,14 @@ Run the tests, lint, formatting and type checks from `backend` as described in t
 
 ## Decisions requiring owner approval
 
-- Review and merge of the issue 4 pull request.
+- Review and merge of the issue 5 pull request.
 - The interface sketch in the original plan shows an Evaluation page, but the task list does
   not include one. It is not in the roadmap unless the owner adds it.
 
 ## Recommended next task
 
-After issue 4 is merged, start
-[Issue 5, frontend foundation](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/5).
+After issue 5 is merged, start
+[Issue 6, CI and GitHub workflow](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/6).
 
 ## Review requirements
 
