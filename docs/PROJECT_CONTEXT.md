@@ -328,7 +328,7 @@ after it goes through feature branches and pull requests.
 **[Amended]** `main` is protected: pull requests are required, force pushes and deletion are
 blocked, and there is no administrator bypass. The full rules are in
 [CONTRIBUTING.md](../CONTRIBUTING.md). Reviewer approval is not required because
-this is an individual project. CI checks become required once issue 6 establishes them.
+this is an individual project. The CI checks from issue 6 must pass before merging.
 
 ## 17. Shared project context
 

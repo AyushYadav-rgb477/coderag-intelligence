@@ -1,5 +1,7 @@
 # CodeRAG Intelligence
 
+[![CI](https://github.com/AyushYadav-rgb477/coderag-intelligence/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AyushYadav-rgb477/coderag-intelligence/actions/workflows/ci.yml)
+
 An open-source platform for understanding codebases. It will index public GitHub repositories
 and answer questions about them with file and line-level citations, using hybrid retrieval,
 static code analysis and large language models.
