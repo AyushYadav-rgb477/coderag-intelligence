@@ -45,6 +45,7 @@ tree.
   affect ingestion.
 - Files in other encodings are not indexed. M1 reports how many are skipped, so this rule can be
   reviewed.
-- A renamed GitHub repository gives a clear error instead of following a redirect.
+- GitHub also serves a renamed repository under its old name, without a redirect. The same
+  repository can therefore be stored under two names. (Corrected on 2026-12-29 after a test.)
 - M8 compares the trees of two commits, which does not need the history between them.
 - Repository size must be watched while fetching, because Git has no simple size limit.
