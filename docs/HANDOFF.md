@@ -5,37 +5,31 @@ Replace outdated content here instead of appending a history.
 
 ## Current project state
 
-- **Milestone:** M0, project foundation (last issue)
-- **Issue:** [Issue 6, CI and GitHub workflow](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/6)
-- **Branch:** `ci/github-workflow`
-- **Base commit on `main`:** `776b7a78f736d827b91b729689bd9018957c7de4`
+- **Milestone:** M1, repository ingestion (first issue)
+- **Issue:** [Issue 15, validate GitHub repository URLs](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/15)
+- **Branch:** `feat/repository-url-validation`
+- **Base commit on `main`:** `9520b263ee930f2914835e86e1e34066b3e7253f`
 - **Latest commit and working tree:** run `git log -1` and `git status`
-- **Application code:** backend settings (`backend/app/config.py`) and a frontend starting page
+- **Application code:** backend settings (`backend/app/config.py`), repository URL validation
+  (`backend/app/ingestion/repository_url.py`) and a frontend starting page
   (`frontend/src/App.tsx`)
 
 ## Completed work
 
-- Created the bootstrap commit with the MIT License and `.gitignore`.
-- Made the repository public.
-- Protected `main`: pull requests required, no deletion, no bypass.
-- Allowed merge commits only, and blocked force pushes on every branch.
-- Turned on GitHub secret scanning and push protection.
-- Created milestones M0 to M14, including M6.5, and the first six M0 issues.
-- Merged the shared context files (issue 1).
-- Merged the Git and GitHub workflow rules (issue 8).
-- Merged the requirements, roadmap and evaluation plan (issue 2).
-- Merged the architecture document and eight decision records (issue 3).
-- Merged the Python 3.12 backend project with typed settings and tests (issue 4).
-- Merged the React frontend project with a starting page and tests (issue 5).
-- Added CI, required checks, and issue and pull request templates for issue 6.
+- M0 is complete, and its milestone is closed. See [PROGRESS.md](PROGRESS.md).
+- Created the M1 issues, 15 to 20, in the order they should be done.
+- Added repository URL validation for issue 15.
 
 ## Modified files
 
-`.github/`, `CONTRIBUTING.md`, `README.md`, `docs/PROJECT_CONTEXT.md`, `docs/PROGRESS.md` and
+`backend/app/ingestion/`, `backend/tests/test_repository_url.py`, `docs/PROGRESS.md` and
 `docs/HANDOFF.md`.
 
 ## Implementation decisions
 
+- Repository URLs are checked against one allowed form, and the URL is rebuilt from its parts.
+  Owner and repository names are stored in lowercase because GitHub ignores their letter case.
+- URL validation errors never repeat the input, because it may contain a token.
 - CI job names are required checks in the `Protect main` ruleset. Change both together.
 - GitHub Actions are pinned to commit SHAs, and Gitleaks is verified with a checksum.
 - The issue 6 pull request contains one deliberate failing commit and its revert. They prove that
@@ -65,6 +59,7 @@ Run the [backend checks](../README.md#backend-checks) and
 
 ## Verified facts (2026-12-27)
 
+- GitHub serves a repository under any letter case without a redirect (tested 2026-12-29).
 - Current releases of the main backend packages offer Python 3.12 wheels for Windows.
 - `BAAI/bge-small-en-v1.5` has a 512-token limit and 384 dimensions.
 - The MS MARCO reranker was trained on web search passages, not code. It has a 512-token limit.
@@ -82,14 +77,15 @@ Run the [backend checks](../README.md#backend-checks) and
 
 ## Decisions requiring owner approval
 
-- Review and merge of the issue 6 pull request.
+- Review and merge of the issue 15 pull request.
 - The interface sketch in the original plan shows an Evaluation page, but the task list does
   not include one. It is not in the roadmap unless the owner adds it.
 
 ## Recommended next task
 
-After issue 6 is merged, confirm that M0 is complete and close its milestone. Then create the M1
-issues from the [roadmap](ROADMAP.md#m1-repository-ingestion-and-postgresql-metadata).
+After issue 15 is merged, start [issue 16](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/16), which
+fetches a repository safely into bare storage. Pass `RepositoryURL.url` to Git, never the user's
+original text.
 
 ## Review requirements
 
