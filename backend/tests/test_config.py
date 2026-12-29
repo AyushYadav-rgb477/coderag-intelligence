@@ -44,6 +44,17 @@ def test_invalid_value_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
         Settings()
 
 
+@pytest.mark.parametrize("name", ["CODERAG_MAX_REPOSITORY_MB", "CODERAG_FETCH_TIMEOUT_SECONDS"])
+@pytest.mark.parametrize("value", ["0", "-1", "many"])
+def test_limits_must_be_positive_numbers(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    monkeypatch.setenv(name, value)
+
+    with pytest.raises(ValidationError):
+        Settings()
+
+
 def test_relative_data_dir_ignores_current_directory(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

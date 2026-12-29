@@ -5,28 +5,32 @@ Replace outdated content here instead of appending a history.
 
 ## Current project state
 
-- **Milestone:** M1, repository ingestion (first issue)
-- **Issue:** [Issue 15, validate GitHub repository URLs](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/15)
-- **Branch:** `feat/repository-url-validation`
-- **Base commit on `main`:** `9520b263ee930f2914835e86e1e34066b3e7253f`
+- **Milestone:** M1, repository ingestion (second issue)
+- **Issue:** [Issue 16, fetch repositories safely](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/16)
+- **Branch:** `feat/repository-fetch`
+- **Base commit on `main`:** `fa9412fbd7587ac92eefcd473b8609365120c543`
 - **Latest commit and working tree:** run `git log -1` and `git status`
-- **Application code:** backend settings (`backend/app/config.py`), repository URL validation
-  (`backend/app/ingestion/repository_url.py`) and a frontend starting page
-  (`frontend/src/App.tsx`)
+- **Application code:** backend settings (`backend/app/config.py`), repository URL validation and
+  fetching (`backend/app/ingestion/`) and a frontend starting page (`frontend/src/App.tsx`)
 
 ## Completed work
 
 - M0 is complete, and its milestone is closed. See [PROGRESS.md](PROGRESS.md).
 - Created the M1 issues, 15 to 20, in the order they should be done.
-- Added repository URL validation for issue 15.
+- Merged repository URL validation (issue 15).
+- Added safe fetching into bare storage for issue 16.
 
 ## Modified files
 
-`backend/app/ingestion/`, `backend/tests/test_repository_url.py`, `docs/PROGRESS.md` and
-`docs/HANDOFF.md`.
+`backend/app/ingestion/repository_fetch.py`, `backend/app/config.py`, their tests,
+`backend/pyproject.toml`, `.env.example`, ADR 0008, `docs/PROGRESS.md` and `docs/HANDOFF.md`.
 
 ## Implementation decisions
 
+- Fetching runs the installed Git program with an isolated environment. Limits are checked every
+  0.1 seconds, and Git is stopped together with its child processes.
+- A repository is fetched into a temporary folder and then moved into place. Its folder name is a
+  hash, because names such as `aux` do not work on Windows.
 - Repository URLs are checked against one allowed form, and the URL is rebuilt from its parts.
   Owner and repository names are stored in lowercase because GitHub ignores their letter case.
 - URL validation errors never repeat the input, because it may contain a token.
@@ -59,6 +63,7 @@ Run the [backend checks](../README.md#backend-checks) and
 
 ## Verified facts (2026-12-27)
 
+- GitHub serves renamed repositories under their old name without a redirect (tested 2026-12-29).
 - GitHub serves a repository under any letter case without a redirect (tested 2026-12-29).
 - Current releases of the main backend packages offer Python 3.12 wheels for Windows.
 - `BAAI/bge-small-en-v1.5` has a 512-token limit and 384 dimensions.
@@ -70,6 +75,9 @@ Run the [backend checks](../README.md#backend-checks) and
 
 ## Known limitations and open questions
 
+- If the application itself is killed during a fetch, a `fetch-*` folder stays in
+  `.data/repositories`. Nothing removes it yet.
+- A renamed repository can be stored twice, once under each name.
 - Groq's free-tier limits are unconfirmed. Its documentation pages gave conflicting numbers,
   so the owner needs to check the account's limits page before a model is chosen.
 - Local LLM speed on the owner's CPU-only machine has not been measured.
@@ -77,15 +85,14 @@ Run the [backend checks](../README.md#backend-checks) and
 
 ## Decisions requiring owner approval
 
-- Review and merge of the issue 15 pull request.
+- Review and merge of the issue 16 pull request.
 - The interface sketch in the original plan shows an Evaluation page, but the task list does
   not include one. It is not in the roadmap unless the owner adds it.
 
 ## Recommended next task
 
-After issue 15 is merged, start [issue 16](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/16), which
-fetches a repository safely into bare storage. Pass `RepositoryURL.url` to Git, never the user's
-original text.
+After issue 16 is merged, start [issue 17](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/17), which selects a branch
+or commit. Fetching currently gets only the default branch and stores it as `refs/coderag/head`.
 
 ## Review requirements
 
