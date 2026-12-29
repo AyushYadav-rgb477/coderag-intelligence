@@ -28,7 +28,11 @@ select = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101"] # Pytest uses assert statements.
+"tests/**" = [
+    "S101", # Pytest uses assert statements.
+    "S603", # Tests start only fixed commands.
+    "S607", # Tests may find Git through the PATH.
+]
 
 [tool.mypy]
 strict = true
