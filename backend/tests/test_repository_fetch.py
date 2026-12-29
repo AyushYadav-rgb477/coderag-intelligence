@@ -17,6 +17,7 @@ from app.config import Settings
 from app.ingestion import repository_fetch
 from app.ingestion.repository_fetch import (
     FETCHED_REF,
+    ReferenceNotFoundError,
     RepositoryFetchError,
     RepositoryFetchTimeoutError,
     RepositoryTooLargeError,
@@ -26,9 +27,11 @@ from app.ingestion.repository_fetch import (
     fetch_repository,
     repository_path,
 )
+from app.ingestion.repository_reference import RepositoryReference, parse_reference
 from app.ingestion.repository_url import parse_repository_url
 
 MB = 1024 * 1024
+DEFAULT_BRANCH = parse_reference(None)
 
 
 def git(directory: Path, *arguments: str) -> str:
@@ -69,10 +72,16 @@ def destination(tmp_path: Path) -> Path:
 
 
 def fetch_local(
-    source: Path, destination: Path, *, timeout_seconds: float = 60, max_bytes: int = 10 * MB
-) -> None:
-    _fetch(
+    source: Path,
+    destination: Path,
+    reference: str | None = None,
+    *,
+    timeout_seconds: float = 60,
+    max_bytes: int = 10 * MB,
+) -> str:
+    return _fetch(
         source.as_uri(),
+        parse_reference(reference),
         destination,
         timeout_seconds=timeout_seconds,
         max_bytes=max_bytes,
@@ -94,6 +103,63 @@ def test_latest_commit_is_fetched_into_a_bare_repository(source: Path, destinati
     assert git(destination, "ls-tree", "--name-only", FETCHED_REF) == "first.py\nsecond.py"
     assert not list(destination.rglob("*.py"))
     assert stored_files(destination) == [destination]
+
+
+def test_branch_is_fetched(source: Path, destination: Path) -> None:
+    git(source, "switch", "--quiet", "--create", "feature/login")
+    latest = commit_file(source, "login.py", b"login = 1\n")
+    git(source, "switch", "--quiet", "main")
+
+    commit_sha = fetch_local(source, destination, "feature/login")
+
+    assert commit_sha == latest
+    assert git(destination, "rev-parse", FETCHED_REF) == latest
+
+
+def test_older_commit_is_fetched_by_sha(source: Path, destination: Path) -> None:
+    older = git(source, "rev-parse", "HEAD~1")
+
+    assert fetch_local(source, destination, older.upper()) == older
+    assert git(destination, "ls-tree", "--name-only", older) == "first.py"
+
+
+def test_recorded_commit_stays_the_same_when_the_branch_moves(
+    source: Path, destination: Path
+) -> None:
+    recorded = fetch_local(source, destination, "main")
+    commit_file(source, "third.py", b"third = 3\n")
+
+    assert git(destination, "ls-tree", "--name-only", recorded) == "first.py\nsecond.py"
+
+
+def test_branch_is_not_confused_with_a_tag(source: Path, destination: Path) -> None:
+    git(source, "tag", "v1", "HEAD~1")
+    with pytest.raises(ReferenceNotFoundError):
+        fetch_local(source, destination, "v1")
+
+    git(source, "branch", "v1", "HEAD")
+    assert fetch_local(source, destination, "v1") == git(source, "rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize("reference", ["missing", "49943b5", "1" * 40])
+def test_unknown_reference_gives_a_clear_error(
+    reference: str, source: Path, destination: Path
+) -> None:
+    with pytest.raises(ReferenceNotFoundError, match="branch or commit was not found"):
+        fetch_local(source, destination, reference)
+
+    assert stored_files(destination) == []
+
+
+@pytest.mark.parametrize("revision", ["HEAD:first.py", "HEAD^{tree}", "refs/tags/annotated"])
+def test_sha_of_another_object_is_rejected(revision: str, source: Path, destination: Path) -> None:
+    git(source, "tag", "--annotate", "--message", "Tag", "annotated")
+    sha = git(source, "rev-parse", revision)
+
+    with pytest.raises(RepositoryFetchError):
+        fetch_local(source, destination, sha)
+
+    assert stored_files(destination) == []
 
 
 def test_default_branch_is_fetched(source: Path, destination: Path) -> None:
@@ -157,9 +223,13 @@ def test_unavailable_repository_gives_a_clear_error(
         repository.mkdir()
         git(repository, "init", "--quiet")
 
-    with caplog.at_level(logging.WARNING), pytest.raises(RepositoryFetchError, match="public"):
+    with (
+        caplog.at_level(logging.WARNING),
+        pytest.raises(RepositoryFetchError, match="public") as error,
+    ):
         fetch_local(repository, destination)
 
+    assert not isinstance(error.value, ReferenceNotFoundError)
     assert "Git exited with code" in caplog.text
     assert stored_files(destination) == []
 
@@ -175,7 +245,7 @@ def test_missing_git_gives_a_clear_error(
 
 def test_only_https_is_allowed_by_default(source: Path, destination: Path) -> None:
     with pytest.raises(RepositoryFetchError):
-        _fetch(source.as_uri(), destination, timeout_seconds=60, max_bytes=10 * MB)
+        _fetch(source.as_uri(), DEFAULT_BRANCH, destination, timeout_seconds=60, max_bytes=10 * MB)
 
     assert stored_files(destination) == []
 
@@ -269,6 +339,7 @@ def test_time_limit_stops_git_and_removes_files(
     with pytest.raises(RepositoryFetchTimeoutError):
         _fetch(
             f"http://127.0.0.1:{port}/owner/name",
+            DEFAULT_BRANCH,
             destination,
             timeout_seconds=2,
             max_bytes=MB,
@@ -309,6 +380,7 @@ def test_redirects_are_not_followed(destination: Path) -> None:
             with pytest.raises(RepositoryFetchError):
                 _fetch(
                     f"http://127.0.0.1:{server.server_port}/owner/name",
+                    DEFAULT_BRANCH,
                     destination,
                     timeout_seconds=30,
                     max_bytes=MB,
@@ -327,16 +399,28 @@ def test_public_function_uses_the_validated_url_and_settings(
 ) -> None:
     calls: list[tuple[object, ...]] = []
 
-    def record(source: str, destination: Path, *, timeout_seconds: float, max_bytes: int) -> None:
-        calls.append((source, destination, timeout_seconds, max_bytes))
+    def record(
+        source: str,
+        reference: RepositoryReference,
+        destination: Path,
+        *,
+        timeout_seconds: float,
+        max_bytes: int,
+    ) -> str:
+        calls.append((source, reference, destination, timeout_seconds, max_bytes))
+        return "a" * 40
 
     monkeypatch.setattr(repository_fetch, "_fetch", record)
     repository = parse_repository_url("https://github.com/Owner/Aux.git")
     settings = Settings(data_dir=tmp_path, fetch_timeout_seconds=7, max_repository_mb=3)
 
-    path = fetch_repository(repository, settings)
+    reference = parse_reference("dev")
 
-    assert calls == [("https://github.com/owner/aux", path, 7, 3 * MB)]
+    fetched = fetch_repository(repository, reference, settings)
+
+    path = fetched.path
+    assert fetched.commit_sha == "a" * 40
+    assert calls == [("https://github.com/owner/aux", reference, path, 7, 3 * MB)]
     assert path == repository_path(repository, settings.data_dir)
     assert path.parent == tmp_path / "repositories"
     assert "aux" not in path.name
