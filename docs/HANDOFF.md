@@ -5,28 +5,34 @@ Replace outdated content here instead of appending a history.
 
 ## Current project state
 
-- **Milestone:** M1, repository ingestion (second issue)
-- **Issue:** [Issue 16, fetch repositories safely](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/16)
-- **Branch:** `feat/repository-fetch`
-- **Base commit on `main`:** `fa9412fbd7587ac92eefcd473b8609365120c543`
+- **Milestone:** M1, repository ingestion (third issue)
+- **Issue:** [Issue 17, select a branch or commit](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/17)
+- **Branch:** `feat/commit-selection`
+- **Base commit on `main`:** `b3ceddd1aa28df3d30b43473b365a25acebccdc6`
 - **Latest commit and working tree:** run `git log -1` and `git status`
-- **Application code:** backend settings (`backend/app/config.py`), repository URL validation and
-  fetching (`backend/app/ingestion/`) and a frontend starting page (`frontend/src/App.tsx`)
+- **Application code:** backend settings (`backend/app/config.py`), repository URL validation,
+  branch and commit selection and fetching (`backend/app/ingestion/`), and a frontend starting
+  page (`frontend/src/App.tsx`)
 
 ## Completed work
 
 - M0 is complete, and its milestone is closed. See [PROGRESS.md](PROGRESS.md).
 - Created the M1 issues, 15 to 20, in the order they should be done.
 - Merged repository URL validation (issue 15).
-- Added safe fetching into bare storage for issue 16.
+- Merged safe fetching into bare storage (issue 16).
+- Added branch and commit selection for issue 17.
 
 ## Modified files
 
-`backend/app/ingestion/repository_fetch.py`, `backend/app/config.py`, their tests,
-`backend/pyproject.toml`, `.env.example`, ADR 0008, `docs/PROGRESS.md` and `docs/HANDOFF.md`.
+`backend/app/ingestion/repository_reference.py`, `backend/app/ingestion/repository_fetch.py`,
+their tests, `docs/PROGRESS.md` and `docs/HANDOFF.md`.
 
 ## Implementation decisions
 
+- `fetch_repository` returns the full commit SHA with the path. Forty hexadecimal characters always
+  mean a commit. Shortened SHAs and tags are not supported.
+- An unknown branch or commit is recognized from Git's English error text. A test covers both, so
+  a change in Git's wording is noticed.
 - Fetching runs the installed Git program with an isolated environment. Limits are checked every
   0.1 seconds, and Git is stopped together with its child processes.
 - A repository is fetched into a temporary folder and then moved into place. Its folder name is a
@@ -75,6 +81,10 @@ Run the [backend checks](../README.md#backend-checks) and
 
 ## Known limitations and open questions
 
+- Each repository has one stored copy. Fetching another commit replaces it, so decide how to keep
+  two commits before M8 compares them.
+- GitHub can serve a fork's commit through the original repository's URL, so a fetched SHA is not
+  proof that the commit is on one of its branches.
 - If the application itself is killed during a fetch, a `fetch-*` folder stays in
   `.data/repositories`. Nothing removes it yet.
 - A renamed repository can be stored twice, once under each name.
@@ -85,14 +95,15 @@ Run the [backend checks](../README.md#backend-checks) and
 
 ## Decisions requiring owner approval
 
-- Review and merge of the issue 16 pull request.
+- Review and merge of the issue 17 pull request.
 - The interface sketch in the original plan shows an Evaluation page, but the task list does
   not include one. It is not in the roadmap unless the owner adds it.
 
 ## Recommended next task
 
-After issue 16 is merged, start [issue 17](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/17), which selects a branch
-or commit. Fetching currently gets only the default branch and stores it as `refs/coderag/head`.
+After issue 17 is merged, start [issue 18](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/18), which filters files and
+detects languages. Read files from `FetchedRepository.path` through `commit_sha`, never through a
+branch name.
 
 ## Review requirements
 
