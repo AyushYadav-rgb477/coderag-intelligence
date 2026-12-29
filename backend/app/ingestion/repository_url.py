@@ -50,13 +50,14 @@ def parse_repository_url(value: str) -> RepositoryURL:
     Raises:
         InvalidRepositoryURLError: The URL does not have the supported form.
     """
-    value = value.strip()
-    if not value:
-        raise InvalidRepositoryURLError("Enter a repository URL.")
+    # Limit the raw input first, so that surrounding spaces count too.
     if len(value) > MAX_URL_LENGTH:
         raise InvalidRepositoryURLError(
             f"The URL is longer than the limit of {MAX_URL_LENGTH} characters."
         )
+    value = value.strip()
+    if not value:
+        raise InvalidRepositoryURLError("Enter a repository URL.")
     # urlsplit silently removes tabs and newlines, so check the text before parsing it.
     if any(not "!" <= character <= "~" for character in value):
         raise InvalidRepositoryURLError(

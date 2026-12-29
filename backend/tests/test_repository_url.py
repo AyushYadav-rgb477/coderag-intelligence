@@ -53,6 +53,7 @@ def test_unusual_valid_names_are_accepted(owner: str, name: str) -> None:
         ("", "Enter a repository URL"),
         ("   ", "Enter a repository URL"),
         ("https://github.com/owner/" + "a" * MAX_URL_LENGTH, "longer than"),
+        (" " * MAX_URL_LENGTH + "https://github.com/owner/name", "longer than"),
         ("https://github.com/owner/na me", "spaces, control"),
         ("https://github.com/owner/na\nme", "spaces, control"),
         ("https://git\thub.com/owner/name", "spaces, control"),
