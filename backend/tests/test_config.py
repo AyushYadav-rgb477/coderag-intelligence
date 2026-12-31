@@ -53,6 +53,7 @@ def test_invalid_value_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
         "CODERAG_MAX_INCLUDED_FILES",
         "CODERAG_MAX_SOURCE_MB",
         "CODERAG_MAX_SKIPPED_FILES",
+        "CODERAG_PARSE_TIMEOUT_SECONDS",
     ],
 )
 @pytest.mark.parametrize("value", ["0", "-1", "many"])
@@ -72,6 +73,10 @@ def test_default_source_limits() -> None:
     assert settings.max_included_files == 5000
     assert settings.max_source_mb == 50
     assert settings.max_skipped_files == 50_000
+
+
+def test_default_parse_timeout() -> None:
+    assert Settings().parse_timeout_seconds == 10
 
 
 def test_excluded_files_are_a_json_list(monkeypatch: pytest.MonkeyPatch) -> None:
