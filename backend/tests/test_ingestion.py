@@ -14,6 +14,7 @@ import pytest
 from alembic import command
 from database_helpers import migrate
 from git_helpers import commit_file, git
+from local_ingestion import fetch_from
 from pydantic import SecretStr
 from sqlalchemy import Connection, Engine, create_engine, event, select, text
 from sqlalchemy.exc import IntegrityError, OperationalError
@@ -40,15 +41,12 @@ from app.ingestion.pipeline import (
 from app.ingestion.repository_fetch import (
     BYTES_PER_MB,
     FETCHED_REF,
-    FetchedRepository,
     RepositoryFetchError,
-    _fetch,
     remove_directory,
 )
 from app.ingestion.repository_files import IncludedFile, SkippedFile, SourceLimitError
-from app.ingestion.repository_reference import RepositoryReference
 from app.ingestion.repository_storage import RepositoryStorage, RepositoryStorageError
-from app.ingestion.repository_url import RepositoryURL, parse_repository_url
+from app.ingestion.repository_url import parse_repository_url
 
 URL = "https://github.com/owner/name"
 # Fixed values prove that Windows and Linux give the same hashes.
@@ -100,20 +98,7 @@ def source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (repository / "image.png").write_bytes(b"\x89PNG\0")
     commit_file(repository, "src/first.py", b"first = 1\r\n")
 
-    def fetch_local(
-        _: RepositoryURL, reference: RepositoryReference, settings: Settings, destination: Path
-    ) -> FetchedRepository:
-        sha = _fetch(
-            repository.as_uri(),
-            reference,
-            destination,
-            timeout_seconds=settings.fetch_timeout_seconds,
-            max_bytes=settings.max_repository_mb * BYTES_PER_MB,
-            protocol="file",
-        )
-        return FetchedRepository(destination, sha)
-
-    monkeypatch.setattr(pipeline, "fetch_repository", fetch_local)
+    monkeypatch.setattr(pipeline, "fetch_repository", fetch_from(repository))
     return repository
 
 
@@ -724,6 +709,126 @@ def test_repository_in_use_by_another_process_is_rejected(
     with repository_lock(engine, URL, wait=True):
         pass
     ingest()
+
+
+def ingest_in_another_process(settings: Settings, source: Path) -> subprocess.CompletedProcess[str]:
+    """Run the command line in a new process, with the local repository in place of GitHub."""
+    tests = Path(__file__).resolve().parent
+    return subprocess.run(
+        [sys.executable, str(tests / "local_ingestion.py"), str(source), URL],
+        env=os.environ | database_environment(settings) | {"PYTHONPATH": str(tests.parent)},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+
+def end_lock_holder(engine: Engine) -> None:
+    """End the database session that holds the repository lock."""
+    other = other_engine(engine)
+    with other.connect() as administrator:
+        ended = administrator.execute(
+            text(
+                "SELECT pg_terminate_backend(pid, 5000) FROM pg_locks WHERE locktype = 'advisory' "
+                "AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
+            )
+        )
+        assert ended.scalars().all() == [True]
+    other.dispose()
+
+
+@pytest.mark.parametrize("move", ["old repository away", "new repository into place"])
+def test_lost_session_while_folders_change_keeps_other_processes_out(
+    move: str,
+    ingest: Callable[..., IngestionResult],
+    engine: Engine,
+    settings: Settings,
+    source: Path,
+    storage: RepositoryStorage,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    old = ingest().commit_sha
+    before = rows(engine), ids(engine)
+    latest = commit_file(source, "second.py", b"")
+    target_of_move = storage.previous if move == "old repository away" else storage.path
+    rename = Path.rename
+    others: list[subprocess.CompletedProcess[str]] = []
+
+    def interrupted(self: Path, target: Path) -> Path:
+        if target == target_of_move and not others:
+            end_lock_holder(engine)
+            others.append(ingest_in_another_process(settings, source))
+        return rename(self, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "rename", interrupted)
+        with pytest.raises((OperationalError, RepositoryStorageError)) as caught:
+            ingest()
+
+    [other] = others
+    assert (other.returncode, "already being ingested" in other.stderr) == (FAILED, True)
+    # The database error shows that the folder changes themselves were not disturbed.
+    assert caught.type is OperationalError
+    assert (rows(engine), ids(engine)) == before
+    assert stored_commit(storage) == old
+
+    # Both locks are free again, also for another process.
+    assert ingest_in_another_process(settings, source).returncode == 0
+    assert stored_commit(storage) == latest
+
+
+def test_lost_session_during_cleanup_keeps_other_processes_out(
+    ingest: Callable[..., IngestionResult],
+    engine: Engine,
+    settings: Settings,
+    source: Path,
+    storage: RepositoryStorage,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ingest()
+    latest = commit_file(source, "second.py", b"")
+    finish = RepositoryStorage.finish
+    others: list[subprocess.CompletedProcess[str]] = []
+
+    def interrupted(self: RepositoryStorage) -> None:
+        end_lock_holder(engine)
+        others.append(ingest_in_another_process(settings, source))
+        finish(self)
+
+    monkeypatch.setattr(RepositoryStorage, "finish", interrupted)
+    assert ingest().commit_sha == latest
+
+    [other] = others
+    assert (other.returncode, "already being ingested" in other.stderr) == (FAILED, True)
+    assert stored_commit(storage) == latest
+
+
+def test_checking_a_lost_commit_keeps_other_processes_out(
+    ingest: Callable[..., IngestionResult],
+    engine: Engine,
+    settings: Settings,
+    source: Path,
+    storage: RepositoryStorage,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    old = ingest().commit_sha
+    commit_file(source, "second.py", b"")
+    others: list[subprocess.CompletedProcess[str]] = []
+
+    def reconnect(*arguments: Any, **options: Any) -> Any:
+        if options.get("wait"):
+            others.append(ingest_in_another_process(settings, source))
+        return repository_lock(*arguments, **options)
+
+    monkeypatch.setattr(pipeline, "_commit", lose_connection(engine, stored=False))
+    monkeypatch.setattr(pipeline, "repository_lock", reconnect)
+    with pytest.raises(OperationalError):
+        ingest()
+
+    [other] = others
+    assert (other.returncode, "already being ingested" in other.stderr) == (FAILED, True)
+    assert stored_commit(storage) == old
 
 
 def test_waiting_for_a_lock_is_limited(engine: Engine, settings: Settings) -> None:
