@@ -1,6 +1,7 @@
 """Tests for reading files from Git objects. They create local repositories only."""
 
 import hashlib
+import os
 import subprocess
 import time
 from collections.abc import Iterator
@@ -345,9 +346,20 @@ def test_time_limit_includes_the_caller(repository: Repository) -> None:
         next(results)
 
 
-def test_long_path_is_rejected_before_it_is_complete() -> None:
-    with open(__file__, "rb") as endless, pytest.raises(RepositoryReadError, match="too long"):
-        list(_split_records(endless, max_record_bytes=100))
+@pytest.mark.parametrize(
+    ("start", "message"), [(b"100644 blob 1 1\t", "too long"), (b"", "invalid file list")]
+)
+def test_unfinished_record_is_rejected_without_reading_all_of_it(
+    start: bytes, message: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(repository_files, "READ_SIZE", 10)
+    output = tmp_path / "output"
+    output.write_bytes(start + b"a" * 10_000)
+
+    with output.open("rb") as stream:
+        with pytest.raises(RepositoryReadError, match=message):
+            list(_split_records(stream, 100))
+        assert os.lseek(stream.fileno(), 0, os.SEEK_CUR) <= 130
 
 
 @pytest.mark.parametrize("read_size", [1, 64, 64 * 1024])

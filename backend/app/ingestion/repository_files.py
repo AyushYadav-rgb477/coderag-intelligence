@@ -26,6 +26,8 @@ from app.ingestion.repository_fetch import (
 )
 
 READ_SIZE = 64 * 1024
+# Git writes at most 99 bytes before a path: mode, type, a SHA-256 object name and a 64-bit size.
+MAX_DETAILS_BYTES = 99
 SYMBOLIC_LINK_MODE = b"120000"
 SUBMODULE_MODE = b"160000"
 
@@ -111,8 +113,8 @@ def _read_files(
     file_count = 0
     source_bytes = 0
     with _GitReader(repository, timeout_seconds) as git:
-        # One list entry may be as large as one file. This bounds the memory for a path.
-        for entry in git.entries(max_entry_bytes=max_file_bytes):
+        # One path may be as long as one file. This bounds the memory for an unfinished path.
+        for entry in git.entries(max_path_bytes=max_file_bytes):
             result = _read_entry(git, entry, excluded_files, max_file_bytes)
             if isinstance(result, IncludedFile):
                 file_count += 1
@@ -198,10 +200,10 @@ class _GitReader:
             self._timer.join()
         self._stop()
 
-    def entries(self, max_entry_bytes: int) -> Iterator[_Entry]:
+    def entries(self, max_path_bytes: int) -> Iterator[_Entry]:
         """Yield the files of the commit, checking that their order is strict."""
         previous = b""
-        for record in _split_records(_stdout(self._list), max_entry_bytes):
+        for record in _split_records(_stdout(self._list), max_path_bytes):
             self._check_time()
             entry = _parse_entry(record)
             # Git lists a valid tree in this order. A hostile tree can repeat a path.
@@ -281,16 +283,30 @@ def _stdout(process: subprocess.Popen[bytes]) -> IO[bytes]:
     return process.stdout
 
 
-def _split_records(stream: IO[bytes], max_record_bytes: int) -> Iterator[bytes]:
-    """Split Git's output at NUL bytes without keeping all of it in memory."""
+def _split_records(stream: IO[bytes], max_path_bytes: int) -> Iterator[bytes]:
+    """Split Git's output at NUL bytes without keeping all of it in memory.
+
+    Finished and unfinished records get the same check, so the result does not depend on how the
+    output is split into reads.
+    """
     pending = b""
     # os.read returns what is available, while stream.read would wait for a full block.
     while chunk := os.read(stream.fileno(), READ_SIZE):
         *records, pending = (pending + chunk).split(b"\0")
-        yield from records
-        if len(pending) > max_record_bytes:
-            raise RepositoryReadError("The repository contains a path that is too long.")
+        for record in records:
+            _check_record_size(record, max_path_bytes)
+            yield record
+        _check_record_size(pending, max_path_bytes)
     # An unfinished record means that Git stopped early. Its exit code gives the reason.
+
+
+def _check_record_size(record: bytes, max_path_bytes: int) -> None:
+    """Check a record that may be unfinished. Only the bytes after the first tab are the path."""
+    details, _, path = record.partition(b"\t")
+    if len(path) > max_path_bytes:
+        raise RepositoryReadError("The repository contains a path that is too long.")
+    if len(details) > MAX_DETAILS_BYTES:
+        raise RepositoryReadError("Git returned an invalid file list.")
 
 
 def _parse_entry(record: bytes) -> _Entry:
