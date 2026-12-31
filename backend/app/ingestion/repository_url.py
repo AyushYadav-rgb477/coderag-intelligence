@@ -92,6 +92,7 @@ def parse_repository_url(value: str) -> RepositoryURL:
     owner, name = segments[0], segments[1].removesuffix(".git")
     if not OWNER_PATTERN.fullmatch(owner):
         raise InvalidRepositoryURLError("The repository owner in the URL is not valid.")
-    if not NAME_PATTERN.fullmatch(name) or name in {".", ".."} or name.endswith(".git"):
+    # The database constraint "normalized_url" has the same rules. Change both together.
+    if not NAME_PATTERN.fullmatch(name) or not name.strip(".") or name.endswith(".git"):
         raise InvalidRepositoryURLError("The repository name in the URL is not valid.")
     return RepositoryURL(owner=owner, name=name)

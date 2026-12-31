@@ -112,6 +112,7 @@ def test_unusual_valid_names_are_accepted(owner: str, name: str) -> None:
         ("https://github.com//name", "owner in the URL"),
         ("https://github.com/owner/.", "name in the URL"),
         ("https://github.com/owner/..", "name in the URL"),
+        ("https://github.com/owner/...", "name in the URL"),
         ("https://github.com/owner/.git", "name in the URL"),
         ("https://github.com/owner/...git", "name in the URL"),
         ("https://github.com/owner/name.git.git", "name in the URL"),

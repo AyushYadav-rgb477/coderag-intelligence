@@ -1,0 +1,40 @@
+# Databases for development and tests. This is not a production setup.
+name: coderag-intelligence
+
+services:
+  postgres:
+    image: &postgres postgres:18.7-bookworm@sha256:d010eedf02d9fddccef1645e12d6ea4154b2b412606e130bc2149740613fcbc0
+    environment:
+      POSTGRES_DB: ${CODERAG_DATABASE_NAME:-coderag}
+      POSTGRES_USER: ${CODERAG_DATABASE_USER:-coderag}
+      POSTGRES_PASSWORD: ${CODERAG_DATABASE_PASSWORD:?Set CODERAG_DATABASE_PASSWORD in the .env file}
+    ports:
+      # Only this computer can connect.
+      - "127.0.0.1:${CODERAG_DATABASE_PORT:-5433}:5432"
+    volumes:
+      # Since version 18 the image keeps its data in a subfolder of this path.
+      - postgres-data:/var/lib/postgresql
+    healthcheck: &healthcheck
+      # The first start runs a temporary server without TCP. -h avoids reporting it as ready.
+      test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  # A separate server that keeps its data in memory. Tests can never reach development data.
+  postgres-test:
+    image: *postgres
+    profiles: [test]
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: postgres
+      # Not a secret: the server holds only test data and accepts only local connections.
+      POSTGRES_PASSWORD: test
+    ports:
+      - "127.0.0.1:5434:5432"
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck: *healthcheck
+
+volumes:
+  postgres-data:

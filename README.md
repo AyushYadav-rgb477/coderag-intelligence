@@ -21,11 +21,55 @@ cd backend
 uv sync --locked
 ```
 
-Settings are optional. To change them, copy the example file and edit the copy:
+Settings are optional, except the password for the [database](#database). To change them, copy the
+example file and edit the copy:
 
 ```powershell
 Copy-Item ..\.env.example ..\.env
 ```
+
+### Database
+
+You need [Docker Desktop](https://www.docker.com/products/docker-desktop/), and it must be running.
+Run these commands from `backend`.
+
+1. Create a random password:
+
+   ```powershell
+   [guid]::NewGuid().ToString("N")
+   ```
+
+2. Open `.env` and put the password after `CODERAG_DATABASE_PASSWORD=`:
+
+   ```powershell
+   notepad ..\.env
+   ```
+
+3. Start PostgreSQL and wait until it is ready:
+
+   ```powershell
+   docker compose up --detach --wait
+   ```
+
+4. Create or update the tables, then show the current version:
+
+   ```powershell
+   uv run alembic upgrade head
+   uv run alembic current
+   ```
+
+The database accepts connections only from your computer, on port 5433. If another program uses that
+port, change `CODERAG_DATABASE_PORT`. The password is set when the database is created, so changing
+it in `.env` later does not change it in the database.
+
+| Task | Command |
+|---|---|
+| Stop the database and keep its data | `docker compose down` |
+| Undo the last migration, **which deletes the data in its tables** | `uv run alembic downgrade -1` |
+| Create a migration after changing the models | `uv run alembic revision --autogenerate --rev-id 0002 -m "description"` |
+
+Alembic does not detect changed check constraints. Add those to the migration by hand. A test
+compares the result with the models.
 
 ### Backend checks
 
@@ -39,6 +83,18 @@ Run these from `backend`:
 | Types | `uv run mypy` |
 
 The tests need no GPU, API key or network access. `uv run ruff format` fixes formatting.
+
+Database tests are skipped unless you start the test server and set its address. This server is
+separate from the development database and keeps its data in memory. Its password is not a secret.
+Compose reads the whole file, so `.env` must contain the database password first.
+
+```powershell
+docker compose --profile test up --detach --wait postgres-test
+$env:CODERAG_TEST_DATABASE_URL = "postgresql+psycopg://postgres:test@127.0.0.1:5434/postgres"
+uv run pytest
+```
+
+To stop only the test server, run `docker compose --profile test down postgres-test`.
 
 ## Frontend setup
 

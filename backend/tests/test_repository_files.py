@@ -110,6 +110,11 @@ def included(result: IncludedFile | SkippedFile) -> IncludedFile:
     return result
 
 
+def skipped(path: str, reason: SkipReason, raw_path: bytes | None = None) -> SkippedFile:
+    raw_path = path.encode() if raw_path is None else raw_path
+    return SkippedFile(path, hashlib.sha256(raw_path).hexdigest(), reason)
+
+
 def nested(repository: Repository, leaf: str, levels: int) -> str:
     """A tiny repository that lists ten times more paths with every level."""
     tree = leaf
@@ -124,7 +129,14 @@ def test_file_is_described_from_its_raw_bytes(repository: Repository) -> None:
     results = list(read_files(repository.commit_files({b"main.py": content}), Settings()))
 
     assert results == [
-        IncludedFile("main.py", "python", 23, hashlib.sha256(content).hexdigest(), 2)
+        IncludedFile(
+            "main.py",
+            hashlib.sha256(b"main.py").hexdigest(),
+            "python",
+            23,
+            hashlib.sha256(content).hexdigest(),
+            2,
+        )
     ]
 
 
@@ -191,6 +203,18 @@ def test_unusual_paths_are_kept(repository: Repository) -> None:
     assert {included(result).path for result in results} == set(names)
 
 
+def test_path_hash_uses_the_original_bytes(repository: Repository) -> None:
+    names = [b"\\xff.py", "é.py".encode(), "e\u0301.py".encode(), b"\xff.py"]
+
+    results = list(read(repository.commit_files(dict.fromkeys(names, b"x"))))
+
+    assert {result.path_sha256 for result in results} == {
+        hashlib.sha256(name).hexdigest() for name in names
+    }
+    # The first and last names look the same after escaping.
+    assert [result.path for result in results].count("\\xff.py") == 2
+
+
 def test_every_skip_reason_is_recorded(repository: Repository) -> None:
     blob = repository.blob(b"text\n")
     folder = repository.tree((FILE, b"a.js", blob))
@@ -214,21 +238,21 @@ def test_every_skip_reason_is_recorded(repository: Repository) -> None:
     results = list(read(commit, max_file_bytes=100))
 
     assert included(results[1]).path == ".env.example"
-    skipped = [result for result in results if isinstance(result, SkippedFile)]
-    assert skipped == [
-        SkippedFile(".env", SkipReason.EXCLUDED_BY_CONFIGURATION),
-        SkippedFile("big.txt", SkipReason.FILE_TOO_LARGE),
-        SkippedFile("image.png", SkipReason.BINARY),
-        SkippedFile("latin.txt", SkipReason.NOT_UTF8),
-        SkippedFile("link.py", SkipReason.SYMBOLIC_LINK),
-        SkippedFile("model.bin", SkipReason.LFS_POINTER),
-        SkippedFile("node_modules/a.js", SkipReason.DEPENDENCY),
-        SkippedFile("public/dist/a.js", SkipReason.BUILD_OUTPUT),
-        SkippedFile("sub", SkipReason.SUBMODULE),
-        SkippedFile("uv.lock", SkipReason.GENERATED),
-        SkippedFile("\\xff.py", SkipReason.INVALID_PATH),
+    skipped_files = [result for result in results if isinstance(result, SkippedFile)]
+    assert skipped_files == [
+        skipped(".env", SkipReason.EXCLUDED_BY_CONFIGURATION),
+        skipped("big.txt", SkipReason.FILE_TOO_LARGE),
+        skipped("image.png", SkipReason.BINARY),
+        skipped("latin.txt", SkipReason.NOT_UTF8),
+        skipped("link.py", SkipReason.SYMBOLIC_LINK),
+        skipped("model.bin", SkipReason.LFS_POINTER),
+        skipped("node_modules/a.js", SkipReason.DEPENDENCY),
+        skipped("public/dist/a.js", SkipReason.BUILD_OUTPUT),
+        skipped("sub", SkipReason.SUBMODULE),
+        skipped("uv.lock", SkipReason.GENERATED),
+        skipped("\\xff.py", SkipReason.INVALID_PATH, b"\xff.py"),
     ]
-    assert {result.reason for result in skipped} == set(SkipReason)
+    assert {result.reason for result in skipped_files} == set(SkipReason)
 
 
 @pytest.mark.parametrize("target", ["../../secret.txt", "/etc/passwd", "{outside}"])
@@ -241,7 +265,7 @@ def test_link_outside_the_repository_is_not_followed(
 
     results = list(read(repository.commit(repository.tree((LINK, b"notes.txt", link)))))
 
-    assert results == [SkippedFile("notes.txt", SkipReason.SYMBOLIC_LINK)]
+    assert results == [skipped("notes.txt", SkipReason.SYMBOLIC_LINK)]
 
 
 def test_path_that_leaves_the_repository_is_skipped(repository: Repository) -> None:
@@ -249,7 +273,7 @@ def test_path_that_leaves_the_repository_is_skipped(repository: Repository) -> N
 
     results = list(read(repository.commit(repository.tree((FOLDER, b"..", folder)))))
 
-    assert results == [SkippedFile("../a.py", SkipReason.INVALID_PATH)]
+    assert results == [skipped("../a.py", SkipReason.INVALID_PATH)]
 
 
 @pytest.mark.parametrize("names", [(b"a.py", b"a.py"), (b"b.py", b"a.py")])
@@ -273,7 +297,7 @@ def test_file_size_limit(repository: Repository) -> None:
     exact, larger = read_files(commit, Settings(max_file_mb=1))
 
     assert included(exact).size_bytes == MB
-    assert larger == SkippedFile("b.txt", SkipReason.FILE_TOO_LARGE)
+    assert larger == skipped("b.txt", SkipReason.FILE_TOO_LARGE)
 
 
 def test_file_count_limit_counts_only_included_files(repository: Repository) -> None:

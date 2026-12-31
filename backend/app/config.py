@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import PositiveInt, field_validator
+from pydantic import PositiveInt, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -61,6 +61,14 @@ class Settings(BaseSettings):
     max_included_files: PositiveInt = 5000
     max_source_mb: PositiveInt = 50
     excluded_files: tuple[str, ...] = SENSITIVE_FILES
+    database_host: str = "127.0.0.1"
+    # Not 5432, which another local PostgreSQL often uses already.
+    database_port: PositiveInt = 5433
+    database_name: str = "coderag"
+    database_user: str = "coderag"
+    # There is no default password. Only code that needs the database requires one.
+    database_password: SecretStr | None = None
+    database_connect_timeout_seconds: PositiveInt = 5
 
     @field_validator("data_dir", mode="after")
     @classmethod

@@ -1,7 +1,7 @@
 # Architecture
 
-The planned design of CodeRAG Intelligence. No application code exists yet, so this document
-describes what will be built. Update it in the same pull request as any change to the design.
+The planned design of CodeRAG Intelligence. Only parts of `ingestion` and `database` exist so far,
+so most of this document describes what will be built. Update it in the same pull request as any change to the design.
 
 - Reasons and alternatives for each major decision are in [decisions/](decisions/README.md).
 - Requirement IDs refer to [REQUIREMENTS.md](REQUIREMENTS.md).
@@ -71,6 +71,39 @@ Each kind of data has one owner. See [ADR 0002](decisions/0002-storage-responsib
 | NetworkX | In-memory graph, loaded from a snapshot | Rebuild from source |
 
 PostgreSQL decides which index version is active. The other stores never decide this.
+
+### Ingestion tables
+
+```mermaid
+erDiagram
+    repositories ||--o{ commits : has
+    commits ||--o{ files : contains
+    repositories {
+        bigint id PK
+        text url UK "normalized"
+    }
+    commits {
+        bigint id PK
+        bigint repository_id FK
+        text commit_sha "unique in the repository"
+    }
+    files {
+        bigint id PK
+        bigint commit_id FK
+        text path "display only"
+        bytea path_hash "unique in the commit"
+        text skip_reason "skipped files only"
+        text language "included files only"
+        bigint size_bytes "included files only"
+        bytea content_hash "included files only"
+        bigint line_count "included files only"
+    }
+```
+
+Both hashes are SHA-256 digests, of the path's and the file's original bytes in Git. Database
+constraints reject duplicates, invalid values and rows that mix included and skipped files.
+Deleting a repository deletes its commits and files. Migrations create the tables. See
+[ADR 0009](decisions/0009-database-access-and-migrations.md).
 
 ## Pipeline A: ingestion and indexing
 
