@@ -19,7 +19,10 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id", name=op.f("pk_repositories")),
         sa.UniqueConstraint("url", name=op.f("uq_repositories_url")),
         sa.CheckConstraint(
-            r"url ~ '^https://github\.com/[a-z0-9][a-z0-9-]*/[a-z0-9._-]+$'",
+            r"""
+            url ~ '^https://github\.com/[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$'
+            AND url !~ '(/\.+|\.git)$'
+            """,
             name=op.f("ck_repositories_normalized_url"),
         ),
     )

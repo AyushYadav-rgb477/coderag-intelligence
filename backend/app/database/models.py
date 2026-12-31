@@ -19,6 +19,13 @@ from app.ingestion.file_filter import SkipReason
 
 SKIP_REASONS = ", ".join(f"'{reason.value}'" for reason in SkipReason)
 
+# The same rules as parse_repository_url. The parser returns only one form of each URL, and other
+# forms would let one repository be stored twice.
+NORMALIZED_URL = r"""
+url ~ '^https://github\.com/[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$'
+AND url !~ '(/\.+|\.git)$'
+"""
+
 # Each side tests every column with IS NULL, which is never unknown. A check whose result is
 # unknown would accept the row.
 INCLUDED_OR_SKIPPED = """
@@ -48,9 +55,7 @@ class Repository(Base):
     __tablename__ = "repositories"
     __table_args__ = (
         UniqueConstraint("url"),
-        CheckConstraint(
-            r"url ~ '^https://github\.com/[a-z0-9][a-z0-9-]*/[a-z0-9._-]+$'", name="normalized_url"
-        ),
+        CheckConstraint(NORMALIZED_URL, name="normalized_url"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
