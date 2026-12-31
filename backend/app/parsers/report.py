@@ -49,9 +49,9 @@ class SourceRange(_Model):
     """A part of the original source bytes.
 
     ``end_byte`` is the first byte after the range. Lines start at 1 and end with ``\\n``.
-    ``end_line`` is the line of the last byte. A missing token has an empty range at the place
-    where it was expected. If the parser does not show where an error is, the range is the smallest
-    part of the code that is known to contain it.
+    ``end_line`` is the line of the last byte, or ``start_line`` if the range is empty. A
+    missing token has an empty range at the place where it was expected. If the parser does not show
+    where an error is, the range is the smallest part of the code that is known to contain it.
     """
 
     start_byte: NonNegativeInt
@@ -76,6 +76,12 @@ class Diagnostic(_Model):
     def check_range(self) -> Self:
         if (self.range is None) != (self.code in FILE_LEVEL_CODES):
             raise ValueError("Only problems of the whole file have no range.")
+        if (
+            self.range is not None
+            and self.code is DiagnosticCode.MISSING_TOKEN
+            and self.range.start_byte != self.range.end_byte
+        ):
+            raise ValueError("A missing token has no bytes.")
         return self
 
 

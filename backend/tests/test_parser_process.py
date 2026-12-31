@@ -327,6 +327,23 @@ def test_one_wrong_position_among_many_is_found() -> None:
             read_report(report_json("partial", 100, *wrong), source)
 
 
+def test_checking_positions_reads_the_source_only_once() -> None:
+    scanned = 0
+
+    class CountingBytes(bytes):
+        def count(self, value: Any, start: Any = 0, end: Any = None, /) -> int:
+            nonlocal scanned
+            scanned += (len(self) if end is None else end) - start
+            return super().count(value, start, end)
+
+    source = CountingBytes(b"x\n" * 1000)
+    last_lines = [(2 * line - 2, 2 * line - 1, line, line) for line in range(901, 1001)]
+
+    read_report(report_json("partial", 100, *last_lines), source)
+
+    assert 0 < scanned <= len(source)
+
+
 def test_printed_text_does_not_disturb_the_answers(faulty: ParserProcess) -> None:
     assert faulty.parse(b"# fault: print\n", PYTHON) == COMPLETE
     process = running(faulty)

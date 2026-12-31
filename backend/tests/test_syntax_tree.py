@@ -8,6 +8,7 @@ import tree_sitter
 import tree_sitter_python
 from tree_sitter import Language, Node, Tree
 
+from app.parsers.parser_process import read_report
 from app.parsers.protocol import MAX_RESPONSE_BYTES
 from app.parsers.report import (
     MAX_DIAGNOSTICS,
@@ -135,6 +136,7 @@ def test_lines_of_random_code_match_its_line_breaks() -> None:
         report = build_report(tree)
         assert (report.outcome is ParseOutcome.PARTIAL) == tree.root_node.has_error, source
         partial += tree.root_node.has_error
+        assert read_report(report.model_dump_json().encode(), source) == report, source
         for diagnostic in report.diagnostics:
             position = diagnostic.range
             assert position is not None

@@ -203,9 +203,28 @@ def read_report(content: bytes, source: bytes) -> ParseReport:
     report = ParseReport.model_validate_json(content)
     if report.outcome is ParseOutcome.FAILED:
         raise InvalidMessageError("Only the application decides that parsing failed.")
-    last_line = source.count(b"\n") + 1
-    for diagnostic in report.diagnostics:
-        position = diagnostic.range
-        if position and (position.end_byte > len(source) or position.end_line > last_line):
-            raise InvalidMessageError("A diagnostic is outside the file.")
+    ranges = [item.range for item in report.diagnostics if item.range is not None]
+    if any(item.end_byte > len(source) for item in ranges):
+        raise InvalidMessageError("A diagnostic is outside the file.")
+    # An empty range has no last byte, so its end is on the line where it starts.
+    last_bytes = [max(item.start_byte, item.end_byte - 1) for item in ranges]
+    lines = _line_numbers(source, {*last_bytes, *(item.start_byte for item in ranges)})
+    for item, last_byte in zip(ranges, last_bytes, strict=True):
+        if (item.start_line, item.end_line) != (lines[item.start_byte], lines[last_byte]):
+            raise InvalidMessageError("The lines of a diagnostic do not match its bytes.")
     return report
+
+
+def _line_numbers(source: bytes, offsets: set[int]) -> dict[int, int]:
+    """Return the line of each byte offset, reading the source at most once.
+
+    A line break belongs to the line that it ends. The end of the file is a valid offset.
+    """
+    lines: dict[int, int] = {}
+    line = 1
+    position = 0
+    for offset in sorted(offsets):
+        line += source.count(b"\n", position, offset)
+        position = offset
+        lines[offset] = line
+    return lines
