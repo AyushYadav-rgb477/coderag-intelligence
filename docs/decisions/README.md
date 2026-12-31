@@ -13,6 +13,7 @@ consequences.
 | [0006](0006-response-caching.md) | Response caching |
 | [0007](0007-chunking-and-identity.md) | Chunking and stable chunk identity |
 | [0008](0008-deterministic-source-extraction.md) | Deterministic source extraction |
+| [0009](0009-database-access-and-migrations.md) | Database access and migrations |
 
 ## Process
 

@@ -5,14 +5,15 @@ Replace outdated content here instead of appending a history.
 
 ## Current project state
 
-- **Milestone:** M1, repository ingestion (fourth issue)
-- **Issue:** [Issue 18, filter files and detect languages](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/18)
-- **Branch:** `feat/file-filtering`
-- **Base commit on `main`:** `c3696d1a3dd6a4e71cf46d89a120fdb07b472450`
+- **Milestone:** M1, repository ingestion (fifth issue)
+- **Issue:** [Issue 19, PostgreSQL schema and migrations](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/19)
+- **Branch:** `feat/postgresql-schema`
+- **Base commit on `main`:** `0dbafe15a5ca3788de9eb406b3b5a723c4a4771a`
 - **Latest commit and working tree:** run `git log -1` and `git status`
 - **Application code:** backend settings (`backend/app/config.py`), repository URL validation,
   branch and commit selection, fetching, file filtering and language detection
-  (`backend/app/ingestion/`), and a frontend starting page (`frontend/src/App.tsx`)
+  (`backend/app/ingestion/`), database tables and migrations (`backend/app/database/`), and a
+  frontend starting page (`frontend/src/App.tsx`)
 
 ## Completed work
 
@@ -21,16 +22,25 @@ Replace outdated content here instead of appending a history.
 - Merged repository URL validation (issue 15).
 - Merged safe fetching into bare storage (issue 16).
 - Merged branch and commit selection (issue 17).
-- Added file filtering and language detection for issue 18.
+- Merged file filtering and language detection (issue 18).
+- Added the development database, the three ingestion tables and their migration for issue 19.
 
 ## Modified files
 
-`backend/app/ingestion/repository_files.py`, `file_filter.py`, `languages.py` and
-`repository_fetch.py` in the same folder, `backend/app/config.py`, `.env.example`, the backend
-tests, `docs/PROGRESS.md` and `docs/HANDOFF.md`.
+`backend/app/database/`, `backend/app/config.py`, `backend/app/ingestion/repository_files.py`, the
+backend tests, `backend/pyproject.toml`, `backend/uv.lock`, `compose.yaml`, `.env.example`,
+`.github/workflows/ci.yml`, `README.md`, and in `docs/`: ADR 0009 with its index, `ARCHITECTURE.md`,
+`PROGRESS.md` and `HANDOFF.md`.
 
 ## Implementation decisions
 
+- The database design and its reasons are in [ADR 0009](decisions/0009-database-access-and-migrations.md).
+- `read_files` returns `path_sha256`, calculated from the original path bytes. The ingestion code
+  uses hexadecimal text for hashes, and the database stores 32 bytes, so issue 20 converts them with
+  `bytes.fromhex`.
+- The development database uses port 5433 and the test server 5434, because other projects on the
+  owner's machine use 5432.
+- The image version in `compose.yaml` is pinned with its digest. CI starts the same test service.
 - `read_files` yields one included or skipped file at a time, in the byte order of its path. A tiny
   hostile repository can list billions of paths, so the whole list is never kept in memory. If a
   limit is exceeded later, the caller must discard the files it already received.
@@ -97,7 +107,10 @@ Run the [backend checks](../README.md#backend-checks) and
 ## Known limitations and open questions
 
 - The number of skipped files has no limit of its own; only the time limit stops a hostile list.
-- A path that is not UTF-8 is recorded with `\xNN` text, so two different paths could look the same.
+- A path that is not UTF-8 is recorded with `\xNN` text, so two paths can look the same. Their
+  `path_hash` differs.
+- The development database user is a PostgreSQL superuser. M13 must use a limited user.
+- A connection attempt has a time limit, but a running query has none yet.
 - Files are classified by name. Source code inside `build`, `dist`, `target` or `vendor` is skipped,
   `.h` is always C, and generated code with an ordinary name is included.
 - A secret inside an ordinary source file is not detected.
@@ -117,20 +130,16 @@ Run the [backend checks](../README.md#backend-checks) and
 
 ## Decisions requiring owner approval
 
-- Review and merge of the issue 18 pull request.
-- Before issue 20 stores files in PostgreSQL:
-  - Limit the number of skipped files. The proposal is a configurable limit of 50,000 that rejects
-    the repository.
-  - Decide how to identify paths that are not UTF-8. The recorded text is not unique, so it cannot
-    be a key.
+- Review and merge of the issue 19 pull request.
+- Before issue 20 stores files in PostgreSQL, limit the number of skipped files. The proposal is a
+  configurable limit of 50,000 that rejects the repository.
 - The interface sketch in the original plan shows an Evaluation page, but the task list does
   not include one. It is not in the roadmap unless the owner adds it.
 
 ## Recommended next task
 
-After issue 18 is merged, start [issue 19](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/19), the PostgreSQL schema and
-migrations. Explain the database library and migration tool to the owner and get approval first.
-Docker Desktop is needed for local tests.
+After issue 19 is merged, start [issue 20](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/20), which connects the
+ingestion steps and stores the metadata in one transaction.
 
 ## Review requirements
 
