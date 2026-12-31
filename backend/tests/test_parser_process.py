@@ -1,0 +1,410 @@
+"""Tests for the parser process: normal use, crashes, hangs, wrong answers and cleanup."""
+
+import io
+import json
+import os
+import subprocess
+import sys
+import time
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from pydantic import ValidationError
+
+from app.ingestion.file_lock import FileLockedError, file_lock
+from app.parsers import parser_process
+from app.parsers.parser_process import ParserProcess, ParserProcessError, read_report
+from app.parsers.protocol import HEADER, InvalidMessageError, read_message, write_message
+from app.parsers.report import (
+    DiagnosticCode,
+    ParseOutcome,
+    ParseReport,
+    ParserLanguage,
+    SourceParser,
+)
+
+PYTHON = ParserLanguage.PYTHON
+FAULTY_WORKER = Path(__file__).with_name("faulty_parser_worker.py")
+COMPLETE = ParseReport(outcome=ParseOutcome.COMPLETE, diagnostics=(), diagnostic_count=0)
+
+# Long enough to start Python on a busy computer, because the limit applies to the start too.
+TIMEOUT_SECONDS = 3
+# The parser process ends itself after twice the limit. Anything faster is the application's work.
+WATCHDOG_SECONDS = 2 * TIMEOUT_SECONDS
+
+# Starts a parser, gives it a file and waits forever. Its arguments are the lock file and the code.
+APPLICATION = """
+import sys, threading, time
+from pathlib import Path
+from app.parsers import parser_process
+from app.parsers.report import ParserLanguage
+worker, lock, timeout, code = sys.argv[1:]
+parser_process.WORKER = (worker, lock)
+parser = parser_process.ParserProcess(float(timeout))
+parser.parse(b"", ParserLanguage.PYTHON)
+if code:
+    threading.Timer(1, print, ["ready"], {"flush": True}).start()
+    parser.parse(code.encode(), ParserLanguage.PYTHON)
+print("ready", flush=True)
+time.sleep(60)
+"""
+
+
+@pytest.fixture(scope="module")
+def parser() -> Iterator[ParserProcess]:
+    """The real parser process, shared by the tests that do not break it."""
+    with ParserProcess(10) as process:
+        yield process
+
+
+@pytest.fixture
+def lock_path(tmp_path: Path) -> Path:
+    """A file that the faulty parser process keeps locked while it lives."""
+    return tmp_path / "process.lock"
+
+
+@pytest.fixture
+def faulty(monkeypatch: pytest.MonkeyPatch, lock_path: Path) -> Iterator[ParserProcess]:
+    monkeypatch.setattr(parser_process, "WORKER", (str(FAULTY_WORKER), str(lock_path)))
+    with ParserProcess(TIMEOUT_SECONDS) as process:
+        yield process
+
+
+def running(process: ParserProcess) -> subprocess.Popen[bytes]:
+    assert process._process is not None
+    return process._process
+
+
+def fails_with(process: ParserProcess, fault: str) -> DiagnosticCode:
+    """Parse a file with a fault. Check its report, and that the next file is not affected."""
+    assert process.parse(b"x = 1\n", PYTHON) == COMPLETE
+    old = running(process)
+
+    report = process.parse(f"# fault: {fault}\n".encode(), PYTHON)
+
+    assert report.outcome is ParseOutcome.FAILED
+    assert report.diagnostic_count == len(report.diagnostics) == 1
+    assert report.diagnostics[0].range is None
+    assert old.returncode is not None
+    assert process.parse(b"y = 2\n", PYTHON) == COMPLETE
+    assert running(process) is not old
+    return report.diagnostics[0].code
+
+
+def is_locked(path: Path) -> bool:
+    try:
+        with file_lock(path):
+            return False
+    except FileLockedError:
+        return True
+
+
+def test_parses_files_in_one_process(parser: ParserProcess) -> None:
+    source_parser: SourceParser = parser
+
+    assert source_parser.parse(b"def f():\n    pass\n", PYTHON) == COMPLETE
+    process = running(parser)
+    report = source_parser.parse(b"x = 1\ny = ) 2\n", PYTHON)
+
+    assert report.outcome is ParseOutcome.PARTIAL
+    assert [(item.code, item.range and item.range.start_line) for item in report.diagnostics] == [
+        (DiagnosticCode.SYNTAX_ERROR, 2)
+    ]
+    assert running(parser) is process
+
+
+@pytest.mark.parametrize(
+    ("source", "outcome"),
+    [
+        (b"", ParseOutcome.COMPLETE),
+        (b"\n\r\n\x1a", ParseOutcome.PARTIAL),
+        (b"\xef\xbb\xbfx = 1\r\n", ParseOutcome.COMPLETE),
+        ("名前 = '🙂'\n".encode(), ParseOutcome.COMPLETE),
+        (b"\xff\xfe\x00", ParseOutcome.PARTIAL),
+        (b"CRP1" * 100, ParseOutcome.COMPLETE),
+        (b"python\npython\n", ParseOutcome.COMPLETE),
+        (b"x = 1\n" * 170_000, ParseOutcome.COMPLETE),
+        (b"[" * 1024 * 1024, ParseOutcome.PARTIAL),
+    ],
+    ids=["empty", "blank", "bom", "unicode", "binary", "marker", "language", "1 MB", "nested"],
+)
+def test_source_bytes_arrive_unchanged(
+    parser: ParserProcess, source: bytes, outcome: ParseOutcome
+) -> None:
+    assert parser.parse(source, PYTHON).outcome is outcome
+
+
+def test_source_is_not_executed(parser: ParserProcess, tmp_path: Path) -> None:
+    path = tmp_path / "created"
+
+    assert parser.parse(f"open({str(path)!r}, 'w')\n".encode(), PYTHON) == COMPLETE
+
+    assert not path.exists()
+
+
+def test_reports_contain_no_source(parser: ParserProcess) -> None:
+    report = parser.parse(b"password = ) hunter2 $ hunter2\n", PYTHON)
+
+    assert report.outcome is ParseOutcome.PARTIAL
+    assert "hunter2" not in report.model_dump_json()
+
+
+def test_difficult_files_do_not_affect_the_next_one(parser: ParserProcess) -> None:
+    size = 256 * 1024
+    difficult = [b"[" * (size // 2) + b"]" * (size // 2), b"f'{" * (size // 3), b"a = 1\n" * size]
+    parser.parse(b"", PYTHON)
+    process = running(parser)
+
+    for source in difficult * 3:
+        assert parser.parse(source[:size], PYTHON).outcome is not ParseOutcome.FAILED
+        assert parser.parse(b"x = 1\n", PYTHON) == COMPLETE
+
+    assert running(parser) is process
+
+
+@pytest.mark.parametrize("fault", ["crash", "exit", "exception", "cut and exit", "cut header"])
+def test_crash_costs_only_one_file(faulty: ParserProcess, fault: str) -> None:
+    assert fails_with(faulty, fault) is DiagnosticCode.PARSER_CRASHED
+
+
+@pytest.mark.parametrize("fault", ["hang", "cut and hang"])
+def test_application_stops_a_hanging_parser(faulty: ParserProcess, fault: str) -> None:
+    faulty.parse(b"", PYTHON)
+
+    started = time.monotonic()
+    report = faulty.parse(f"# fault: {fault}\n".encode(), PYTHON)
+    seconds = time.monotonic() - started
+
+    assert report == ParseReport.failed(DiagnosticCode.TIMEOUT)
+    assert TIMEOUT_SECONDS <= seconds < WATCHDOG_SECONDS - 1
+    assert faulty.parse(b"x = 1\n", PYTHON) == COMPLETE
+
+
+def test_parser_that_stops_reading_is_stopped(faulty: ParserProcess) -> None:
+    """The source is larger than the buffer of a pipe, so sending it blocks."""
+    assert faulty.parse(b"# fault: answer and hang\n", PYTHON) == COMPLETE
+
+    started = time.monotonic()
+    report = faulty.parse(b"x = 1\n" * 170_000, PYTHON)
+
+    assert report == ParseReport.failed(DiagnosticCode.TIMEOUT)
+    assert time.monotonic() - started < WATCHDOG_SECONDS - 1
+    assert faulty.parse(b"x = 1\n", PYTHON) == COMPLETE
+
+
+@pytest.mark.parametrize("fault", ["wrong number", "wrong marker", "too large", "not json"])
+def test_wrong_answer_costs_only_one_file(faulty: ParserProcess, fault: str) -> None:
+    assert fails_with(faulty, fault) is DiagnosticCode.INVALID_RESPONSE
+
+
+def report_json(outcome: str, count: int, *ranges: tuple[int, int, int, int]) -> bytes:
+    names = ("start_byte", "end_byte", "start_line", "end_line")
+    items = [
+        {"code": "syntax_error", "range": dict(zip(names, item, strict=True))} for item in ranges
+    ]
+    return json.dumps(
+        {"outcome": outcome, "diagnostics": items, "diagnostic_count": count}
+    ).encode()
+
+
+FAILED = ParseReport.failed(DiagnosticCode.TIMEOUT).model_dump_json().encode()
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param(b"", id="empty"),
+        pytest.param(b"\xff\xff", id="not utf-8"),
+        pytest.param(b"[]", id="other json"),
+        pytest.param(report_json("complete", 0)[:-1], id="cut"),
+        pytest.param(report_json("complete", 0)[:-1] + b', "extra": 1}', id="unknown field"),
+        pytest.param(report_json("complete", 0).replace(b"0", b'"0"'), id="text as number"),
+        pytest.param(report_json("unknown", 0), id="unknown outcome"),
+        pytest.param(report_json("complete", 1, (0, 1, 1, 1)), id="complete with errors"),
+        pytest.param(report_json("partial", 0), id="partial without errors"),
+        pytest.param(report_json("partial", 2, (0, 1, 1, 1)), id="wrong count"),
+        pytest.param(report_json("partial", 101, *[(0, 1, 1, 1)] * 101), id="too many"),
+        pytest.param(report_json("partial", 1, (2, 1, 1, 1)), id="ends before start"),
+        pytest.param(report_json("partial", 1, (0, 1, 2, 1)), id="line before start"),
+        pytest.param(report_json("partial", 1, (0, 1, 0, 1)), id="line zero"),
+        pytest.param(report_json("partial", 1, (-1, 1, 1, 1)), id="negative"),
+        pytest.param(report_json("partial", 1, (0, 7, 1, 1)), id="byte outside"),
+        pytest.param(report_json("partial", 1, (0, 6, 1, 3)), id="line outside"),
+        pytest.param(FAILED, id="claims failure"),
+        pytest.param(FAILED.replace(b"failed", b"partial"), id="error without range"),
+        pytest.param(
+            report_json("partial", 1, (0, 1, 1, 1)).replace(b"syntax_error", b"timeout"),
+            id="timeout with range",
+        ),
+    ],
+)
+def test_wrong_report_is_rejected(content: bytes) -> None:
+    with pytest.raises((ValidationError, InvalidMessageError)):
+        read_report(content, b"x = )\n")
+
+
+def test_correct_report_is_accepted() -> None:
+    report = read_report(report_json("partial", 1, (0, 6, 1, 2)), b"x = )\n")
+
+    assert report.diagnostic_count == 1
+
+
+def test_printed_text_does_not_disturb_the_answers(faulty: ParserProcess) -> None:
+    assert faulty.parse(b"# fault: print\n", PYTHON) == COMPLETE
+    process = running(faulty)
+    assert faulty.parse(b"x = 1\n", PYTHON) == COMPLETE
+    assert running(faulty) is process
+
+
+def test_process_that_ends_between_files_is_not_the_next_files_fault(faulty: ParserProcess) -> None:
+    assert faulty.parse(b"# fault: answer and exit\n", PYTHON) == COMPLETE
+    running(faulty).wait(TIMEOUT_SECONDS)
+
+    assert faulty.parse(b"x = 1\n", PYTHON) == COMPLETE
+
+
+def test_interrupted_file_does_not_affect_the_next_one(
+    faulty: ParserProcess, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    faulty.parse(b"", PYTHON)
+    process = running(faulty)
+    real_read = parser_process.read_report
+
+    def interrupt(*arguments: Any) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(parser_process, "read_report", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        faulty.parse(b"", PYTHON)
+    assert process.returncode is not None
+
+    monkeypatch.setattr(parser_process, "read_report", real_read)
+    assert faulty.parse(b"x = 1\n", PYTHON) == COMPLETE
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "import time; time.sleep(60)",
+        "raise SystemExit(1)",
+        "print('x' * 100, flush=True); import time; time.sleep(60)",
+        "import os; os.close(1); import time; time.sleep(60)",
+    ],
+    ids=["hangs", "ends", "prints", "closes its output"],
+)
+def test_failed_start_is_an_error(monkeypatch: pytest.MonkeyPatch, code: str) -> None:
+    monkeypatch.setattr(parser_process, "WORKER", ("-c", code))
+    started: list[subprocess.Popen[bytes]] = []
+    real_popen = subprocess.Popen
+
+    def popen(*arguments: Any, **options: Any) -> subprocess.Popen[bytes]:
+        started.append(real_popen(*arguments, **options))
+        return started[-1]
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    begin = time.monotonic()
+    with ParserProcess(2) as process, pytest.raises(ParserProcessError, match="did not start"):
+        process.parse(b"", PYTHON)
+
+    assert time.monotonic() - begin < 4
+    assert [item.poll() is not None for item in started] == [True]
+
+
+def test_missing_program_is_an_error(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "missing"))
+    monkeypatch.setattr(sys, "_base_executable", str(tmp_path / "missing"))
+
+    with ParserProcess(2) as process, pytest.raises(ParserProcessError, match="could not be"):
+        process.parse(b"", PYTHON)
+
+
+def test_process_gets_no_secrets(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    path = tmp_path / "environment"
+    code = f"import os; open({str(path)!r}, 'w', encoding='utf-8').write(str(dict(os.environ)))"
+    monkeypatch.setenv("CODERAG_DATABASE_PASSWORD", "hunter2")
+    monkeypatch.setattr(parser_process, "WORKER", ("-c", code))
+
+    with ParserProcess(10) as process, pytest.raises(ParserProcessError):
+        process.parse(b"", PYTHON)
+
+    environment = path.read_text(encoding="utf-8")
+    assert "hunter2" not in environment
+    assert "CODERAG" not in environment
+
+
+def test_close_ends_the_process(faulty: ParserProcess, lock_path: Path) -> None:
+    faulty.close()  # Nothing was started yet.
+    faulty.parse(b"", PYTHON)
+    assert is_locked(lock_path)
+
+    faulty.close()
+    faulty.close()
+
+    assert not is_locked(lock_path)
+
+
+@pytest.mark.parametrize("fault", ["", "# fault: hang\n"], ids=["idle", "hanging"])
+def test_parser_ends_when_the_application_is_killed(lock_path: Path, fault: str) -> None:
+    application = subprocess.Popen(
+        [sys.executable, "-c", APPLICATION, str(FAULTY_WORKER), str(lock_path),
+         str(TIMEOUT_SECONDS), fault],
+        env=os.environ | {"PYTHONPATH": str(parser_process.BACKEND_ROOT)},
+        stdout=subprocess.PIPE,
+        text=True,
+    )  # fmt: skip
+    with application:
+        try:
+            assert application.stdout is not None
+            assert application.stdout.readline() == "ready\n"
+            assert is_locked(lock_path)
+        finally:
+            application.kill()
+
+    deadline = time.monotonic() + WATCHDOG_SECONDS + 2
+    while is_locked(lock_path):
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+
+
+class SlowStream(io.BytesIO):
+    """Accepts and returns one byte at a time, as a pipe is allowed to do."""
+
+    def read(self, size: int | None = -1, /) -> bytes:
+        return super().read(min(size or 0, 1))
+
+    def write(self, data: Any, /) -> int:
+        return super().write(bytes(data[:1]))
+
+
+def test_message_survives_partial_reads_and_writes() -> None:
+    stream = SlowStream()
+    write_message(stream, 2**64 - 1, b"content")
+    write_message(stream, 7, b"")
+    stream.seek(0)
+
+    assert read_message(stream) == (2**64 - 1, b"content")
+    assert read_message(stream) == (7, b"")
+    with pytest.raises(EOFError):
+        read_message(stream)
+
+
+def test_every_incomplete_message_is_noticed() -> None:
+    stream = io.BytesIO()
+    write_message(stream, 1, b"content")
+    message = stream.getvalue()
+
+    for size in range(len(message)):
+        with pytest.raises(EOFError):
+            read_message(io.BytesIO(message[:size]))
+
+
+def test_message_limit_is_checked_before_reading_the_content() -> None:
+    stream = io.BytesIO()
+    write_message(stream, 1, b"x" * 11)
+    stream.seek(0)
+
+    with pytest.raises(InvalidMessageError, match="larger"):
+        read_message(stream, max_bytes=10)
+    assert stream.tell() == HEADER.size
