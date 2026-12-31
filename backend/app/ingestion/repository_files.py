@@ -46,9 +46,10 @@ class SourceLimitError(RepositoryReadError):
 
 @dataclass(frozen=True, slots=True)
 class IncludedFile:
-    """A source file to index. The hash and size describe the exact bytes in the commit."""
+    """A source file to index. The size and hashes describe the exact bytes in the commit."""
 
     path: str
+    path_sha256: str
     language: str
     size_bytes: int
     sha256: str
@@ -59,10 +60,12 @@ class IncludedFile:
 class SkippedFile:
     """A file that is not indexed.
 
-    Bytes in ``path`` that are not UTF-8 are shown as ``\\xNN``.
+    Bytes in ``path`` that are not UTF-8 are shown as ``\\xNN``, so two paths can look the same.
+    ``path_sha256`` is calculated from the original bytes and tells them apart.
     """
 
     path: str
+    path_sha256: str
     reason: SkipReason
 
 
@@ -133,26 +136,28 @@ def _read_files(
 def _read_entry(
     git: "_GitReader", entry: _Entry, excluded_files: Sequence[str], max_file_bytes: int
 ) -> IncludedFile | SkippedFile:
+    path_sha256 = hashlib.sha256(entry.path).hexdigest()
     try:
         path = entry.path.decode("utf-8")
     except UnicodeDecodeError:
         path = entry.path.decode("utf-8", errors="backslashreplace")
-        return SkippedFile(path, SkipReason.INVALID_PATH)
+        return SkippedFile(path, path_sha256, SkipReason.INVALID_PATH)
 
     if entry.mode == SYMBOLIC_LINK_MODE:
-        return SkippedFile(path, SkipReason.SYMBOLIC_LINK)
+        return SkippedFile(path, path_sha256, SkipReason.SYMBOLIC_LINK)
     if entry.mode == SUBMODULE_MODE:
-        return SkippedFile(path, SkipReason.SUBMODULE)
+        return SkippedFile(path, path_sha256, SkipReason.SUBMODULE)
     if (reason := path_skip_reason(path, excluded_files)) is not None:
-        return SkippedFile(path, reason)
+        return SkippedFile(path, path_sha256, reason)
     if entry.size > max_file_bytes:
-        return SkippedFile(path, SkipReason.FILE_TOO_LARGE)
+        return SkippedFile(path, path_sha256, SkipReason.FILE_TOO_LARGE)
 
     content = git.content(entry)
     if (reason := content_skip_reason(content)) is not None:
-        return SkippedFile(path, reason)
+        return SkippedFile(path, path_sha256, reason)
     return IncludedFile(
         path=path,
+        path_sha256=path_sha256,
         language=detect_language(path),
         size_bytes=len(content),
         sha256=hashlib.sha256(content).hexdigest(),
