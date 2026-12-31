@@ -38,6 +38,8 @@ backend tests, `backend/pyproject.toml`, `backend/uv.lock`, `compose.yaml`, `.en
 - `read_files` returns `path_sha256`, calculated from the original path bytes. The ingestion code
   uses hexadecimal text for hashes, and the database stores 32 bytes, so issue 20 converts them with
   `bytes.fromhex`.
+- The URL constraint in the database has the same rules as `parse_repository_url`, and a test compares
+  them. Change both together. Names with only dots are not valid.
 - The development database uses port 5433 and the test server 5434, because other projects on the
   owner's machine use 5432.
 - The image version in `compose.yaml` is pinned with its digest. CI starts the same test service.

@@ -22,7 +22,9 @@ valid text, and it may be longer than PostgreSQL can put in an index.
 5. Keep included and skipped files in one table. A constraint allows either complete metadata or
    only a skip reason.
 6. Run tests on a separate server that keeps its data in memory. Tests create databases with random
-   names and never read the application's database settings.
+   names and never read the application's database settings. Before a test changes a database, the
+   server must confirm its name. A server address with parameters is rejected, because a parameter
+   can replace the database name.
 
 ## Alternatives
 
