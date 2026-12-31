@@ -5,10 +5,10 @@ Replace outdated content here instead of appending a history.
 
 ## Current project state
 
-- **Milestone:** M1, repository ingestion (sixth and last issue)
-- **Issue:** [Issue 20, store ingestion metadata](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/20)
-- **Branch:** `feat/ingestion-metadata`
-- **Base commit on `main`:** `679009a658de71609f0491f5ca8d83b98cdbcfdc`
+- **Milestone:** M2, parsing and chunking (first of six issues)
+- **Issue:** [Issue 27, stable file IDs](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/27)
+- **Branch:** `feat/stable-file-ids`
+- **Base commit on `main`:** `67a3b6db1ad255f62afd30edeb91e1a04e33e84b`
 - **Latest commit and working tree:** run `git log -1` and `git status`
 - **Application code:** backend settings (`backend/app/config.py`), repository URL validation,
   the complete ingestion with its command line
@@ -17,22 +17,14 @@ Replace outdated content here instead of appending a history.
 
 ## Completed work
 
-- M0 is complete, and its milestone is closed. See [PROGRESS.md](PROGRESS.md).
-- Created the M1 issues, 15 to 20, in the order they should be done.
-- Merged repository URL validation (issue 15).
-- Merged safe fetching into bare storage (issue 16).
-- Merged branch and commit selection (issue 17).
-- Merged file filtering and language detection (issue 18).
-- Merged the development database, the three ingestion tables and their migration (issue 19).
-- Connected the ingestion steps and stored their metadata for issue 20.
+- M0 and M1 are complete, and their milestones are closed. See [PROGRESS.md](PROGRESS.md).
+- Created the M2 issues, 27 to 32, in the order they should be done.
+- Kept file IDs stable when a commit is ingested again, for issue 27.
 
 ## Modified files
 
-In `backend/app/ingestion/`: `pipeline.py`, `repository_storage.py`, `file_lock.py` and `__main__.py` are new, and
-`repository_fetch.py` and `repository_files.py` changed. Also `backend/app/database/ingestion.py`,
-`backend/app/database/engine.py`, `backend/app/config.py`, the backend tests, `.env.example`,
-`README.md`, and in `docs/`: ADR 0010 with its index, `ARCHITECTURE.md`, `REQUIREMENTS.md`,
-`PROGRESS.md` and `HANDOFF.md`.
+`backend/app/database/ingestion.py`, `backend/tests/test_ingestion.py`, and in `docs/`: ADR 0011, a
+note in ADR 0010, their index, `PROGRESS.md` and `HANDOFF.md`.
 
 ## Implementation decisions
 
@@ -43,6 +35,10 @@ In `backend/app/ingestion/`: `pipeline.py`, `repository_storage.py`, `file_lock.
 - No new time limits were added. A database lock wait uses `CODERAG_DATABASE_CONNECT_TIMEOUT_SECONDS`,
   and one statement uses `CODERAG_FETCH_TIMEOUT_SECONDS`. Storing files counts towards the reading
   time limit, because `read_files` includes the time of its caller.
+- A file ID belongs to one file of one commit. Never use it to follow code across commits, and never
+  put it into a chunk identity or a hash. See [ADR 0011](decisions/0011-stable-file-ids.md).
+- If a file stays but changes, for example from included to skipped, its row keeps its ID. Issue 32
+  must then replace its symbols and chunks itself.
 - Names of temporary folders are short, because Windows limits paths to 260 characters.
 - The database design and its reasons are in [ADR 0009](decisions/0009-database-access-and-migrations.md).
 - `read_files` returns `path_sha256`, calculated from the original path bytes. The ingestion code
@@ -116,7 +112,6 @@ Run the [backend checks](../README.md#backend-checks) and
 
 ## Known limitations and open questions
 
-- File IDs change when a commit is ingested again. Evaluate upserts before M2 refers to files.
 - Metadata of older commits stays in the database, but only the last ingested commit has its files on
   the disk.
 - The data folder must be on a local disk, and must not be shared by two machines or two databases.
@@ -143,14 +138,19 @@ Run the [backend checks](../README.md#backend-checks) and
 
 ## Decisions requiring owner approval
 
-- Review and merge of the issue 20 pull request, and then closing the M1 milestone.
+- Review and merge of the issue 27 pull request.
+- Issue 28: the time limit for parsing one file, and how the parser is isolated.
+- Issue 30: the design of source spans and of hashes for chunks with several spans.
+- Issue 31: how the tokenizer files are provided, after checking their license.
+- Issue 32: whether chunks of older commits are kept.
 - The interface sketch in the original plan shows an Evaluation page, but the task list does
   not include one. It is not in the roadmap unless the owner adds it.
 
 ## Recommended next task
 
-After issue 20 is merged and the owner closes M1, plan M2, parsing and chunking, and create its issues
-from [ROADMAP.md](ROADMAP.md). Decide first whether file rows need stable IDs.
+After issue 27 is merged, present a plan for
+[issue 28](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/28), the Python parser.
+Measure parsing times on real repositories before proposing a limit.
 
 ## Review requirements
 
