@@ -1,0 +1,165 @@
+"""Ingestion of one repository: fetch it, filter its files and store their metadata."""
+
+import logging
+import time
+from collections.abc import Callable
+from contextlib import closing
+from dataclasses import dataclass
+
+from sqlalchemy import Connection, Engine
+from sqlalchemy.exc import SQLAlchemyError
+
+from app.config import Settings
+from app.database.ingestion import (
+    FileSummary,
+    RepositoryBusyError,
+    current_transaction_id,
+    is_commit_stored,
+    repository_lock,
+    store_files,
+    was_committed,
+)
+from app.ingestion.repository_fetch import BYTES_PER_MB, fetch_repository
+from app.ingestion.repository_files import read_files
+from app.ingestion.repository_reference import RepositoryReference, parse_reference
+from app.ingestion.repository_storage import RepositoryStorage, RepositoryStorageError
+from app.ingestion.repository_url import RepositoryURL, parse_repository_url
+
+logger = logging.getLogger(__name__)
+
+
+class IngestionOutcomeUnknownError(Exception):
+    """The connection was lost during the commit, and the result could not be checked.
+
+    Nothing was deleted. The next ingestion of the repository settles it.
+    """
+
+
+@dataclass(frozen=True, slots=True)
+class IngestionResult:
+    """What was stored for one commit."""
+
+    url: str
+    commit_sha: str
+    files: FileSummary
+    seconds: float
+
+
+def ingest_repository(
+    url: str, reference: str | None, settings: Settings, engine: Engine
+) -> IngestionResult:
+    """Fetch one commit and store its metadata, completely or not at all.
+
+    Ingesting a commit again replaces its files. A branch means its latest commit.
+
+    Raises:
+        InvalidRepositoryURLError, InvalidReferenceError: The input is not valid.
+        RepositoryBusyError: Another process is ingesting the repository.
+        RepositoryFetchError, RepositoryReadError: Fetching or reading failed.
+        RepositoryStorageError: A folder could not be changed.
+        IngestionOutcomeUnknownError: It is not known whether the metadata was stored.
+        SQLAlchemyError: The database failed, and nothing was stored.
+    """
+    started = time.monotonic()
+    repository = parse_repository_url(url)
+    parsed_reference = parse_reference(reference)
+    storage = RepositoryStorage(repository, settings.data_dir)
+
+    with repository_lock(engine, repository.url) as connection:
+        storage.recover(lambda sha: is_commit_stored(connection, repository.url, sha))
+        commit_sha, summary = _ingest(
+            repository, parsed_reference, settings, engine, connection, storage
+        )
+    return IngestionResult(repository.url, commit_sha, summary, time.monotonic() - started)
+
+
+def _ingest(
+    repository: RepositoryURL,
+    reference: RepositoryReference,
+    settings: Settings,
+    engine: Engine,
+    connection: Connection,
+    storage: RepositoryStorage,
+) -> tuple[str, FileSummary]:
+    with storage.staging() as staging:
+        fetched = fetch_repository(repository, reference, settings, staging / "repository.git")
+        # Everything from here to the commit is one transaction. An error before the commit undoes
+        # it, because the lock ends with a rollback or a closed connection.
+        # Closing stops Git after an error. On Windows its folder cannot be deleted while it runs.
+        with closing(read_files(fetched, settings)) as files:
+            summary = store_files(
+                connection,
+                repository.url,
+                fetched.commit_sha,
+                files,
+                # Reuse the limit for one path instead of adding another limit.
+                max_batch_bytes=settings.max_file_mb * BYTES_PER_MB,
+            )
+        # This also proves that the connection, and with it the lock, still exists.
+        transaction_id = current_transaction_id(connection)
+        storage.replace(fetched.path, fetched.commit_sha)
+        try:
+            _commit(connection)
+        except BaseException as error:
+            stored = _check_commit(error, engine, connection, repository, storage, transaction_id)
+            # An interruption by the user still stops the program.
+            if not stored or not isinstance(error, SQLAlchemyError):
+                raise
+        else:
+            _clean_up_stored(repository, storage.finish)
+    return fetched.commit_sha, summary
+
+
+def _commit(connection: Connection) -> None:
+    connection.commit()
+
+
+def _check_commit(
+    error: BaseException,
+    engine: Engine,
+    connection: Connection,
+    repository: RepositoryURL,
+    storage: RepositoryStorage,
+    transaction_id: str,
+) -> bool:
+    """Find out whether a commit that raised an error was stored, and settle the folders.
+
+    The error alone does not tell. If the connection breaks, PostgreSQL may have stored everything
+    before its answer was lost. PostgreSQL remembers the result, so ask for it on a new connection.
+    The folders change only while the lock is held again and the result is certain.
+    """
+    connection.invalidate()  # Ends the old session, so that its lock and transaction end too.
+    stored = None
+    try:
+        with repository_lock(engine, repository.url, wait=True) as checking:
+            stored = was_committed(checking, transaction_id)
+            if stored is not None:
+                # Another process may have settled the folders already, so start from their state.
+                def settle() -> None:
+                    storage.recover(lambda sha: is_commit_stored(checking, repository.url, sha))
+
+                if stored:
+                    _clean_up_stored(repository, settle)
+                else:
+                    settle()
+    except (SQLAlchemyError, RepositoryBusyError):
+        logger.warning("The result of a commit could not be checked.", exc_info=True)
+    if stored is None:
+        raise IngestionOutcomeUnknownError(
+            "The database connection was lost while the metadata was being stored, so the result "
+            "is not known. Nothing was deleted. Ingest the repository again when the database is "
+            "available."
+        ) from error
+    return stored
+
+
+def _clean_up_stored(repository: RepositoryURL, clean_up: Callable[[], None]) -> None:
+    """Delete the old copy. A failure is not an error, because the metadata is stored."""
+    try:
+        clean_up()
+    except RepositoryStorageError:
+        logger.warning(
+            "%s was stored, but its old copy could not be deleted. The next ingestion of the "
+            "repository tries again.",
+            repository.url,
+        )
