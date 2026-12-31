@@ -167,6 +167,9 @@ against measured clone and embedding times on the owner's machine.
 | Total included source | 50 MB | Reject the repository |
 | Single file size | 1 MB | Skip the file and record the reason |
 | Parsing time for one file | 10 seconds | Report the file as failed |
+| Symbols of one file | 10,000 | Report the file as failed |
+| Characters of a qualified name | 1,000 | Report the file as failed |
+| Response of the parser process for one file | 2 MiB | Report the file as failed |
 | Indexing jobs at one time | 1 | Queue the job |
 | Retrieval retries per question | 2 | Answer from existing evidence or abstain |
 

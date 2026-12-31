@@ -11,8 +11,8 @@ from app.parsers.report import (
     Diagnostic,
     DiagnosticCode,
     ParseOutcome,
-    ParseReport,
     ParserLanguage,
+    ProblemReport,
     SourceRange,
 )
 
@@ -24,7 +24,7 @@ def create_parser(language: ParserLanguage) -> Parser:
     return Parser(Language(GRAMMARS[language]()))
 
 
-def build_report(tree: Tree) -> ParseReport:
+def find_problems(tree: Tree) -> ProblemReport:
     """Describe the problems of a syntax tree in source order.
 
     This walks with a cursor instead of recursion, because hostile code can be nested deeper than
@@ -44,7 +44,7 @@ def build_report(tree: Tree) -> ParseReport:
         if not (node.has_error and cursor.goto_first_child()):
             while not finished and not cursor.goto_next_sibling():
                 finished = not cursor.goto_parent()
-    return ParseReport(
+    return ProblemReport(
         outcome=ParseOutcome.PARTIAL if count else ParseOutcome.COMPLETE,
         diagnostics=tuple(diagnostics),
         diagnostic_count=count,

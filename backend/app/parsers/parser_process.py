@@ -22,10 +22,12 @@ from app.parsers.protocol import (
     MAX_RESPONSE_BYTES,
     READY,
     InvalidMessageError,
+    MessageTooLargeError,
     read_message,
     write_message,
 )
-from app.parsers.report import DiagnosticCode, ParseOutcome, ParseReport, ParserLanguage
+from app.parsers.report import DiagnosticCode, ParseReport, ParserLanguage
+from app.parsers.report_reader import read_report
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +74,8 @@ class ParserProcess:
     def parse(self, source: bytes, language: ParserLanguage) -> ParseReport:
         """Parse one file. If its parser hangs, crashes or answers wrongly, the report says so.
 
+        A file above a limit fails too, but its parser works as intended and is kept.
+
         Raises:
             ParserProcessError: The parser process could not be started or stopped.
         """
@@ -99,6 +103,8 @@ class ParserProcess:
             code = DiagnosticCode.TIMEOUT
         except (EOFError, OSError):
             code = DiagnosticCode.PARSER_CRASHED
+        except MessageTooLargeError:
+            code = DiagnosticCode.RESPONSE_TOO_LARGE
         except (InvalidMessageError, ValidationError):
             code = DiagnosticCode.INVALID_RESPONSE
         except BaseException:
@@ -194,40 +200,3 @@ class ParserProcess:
         self._thread = Thread(target=run, name="parser-pipes", daemon=True)
         self._thread.start()
         return result.result(self._timeout_seconds)
-
-
-def read_report(content: bytes, source: bytes) -> ParseReport:
-    """Read a report from the parser process, and check that it can belong to this file.
-
-    Raises:
-        ValidationError: The content is not a report, or the report contradicts itself.
-        InvalidMessageError: The report cannot be about this file.
-    """
-    report = ParseReport.model_validate_json(content)
-    if report.outcome is ParseOutcome.FAILED:
-        raise InvalidMessageError("Only the application decides that parsing failed.")
-    ranges = [item.range for item in report.diagnostics if item.range is not None]
-    if any(item.end_byte > len(source) for item in ranges):
-        raise InvalidMessageError("A diagnostic is outside the file.")
-    # An empty range has no last byte, so its end is on the line where it starts.
-    last_bytes = [max(item.start_byte, item.end_byte - 1) for item in ranges]
-    lines = _line_numbers(source, {*last_bytes, *(item.start_byte for item in ranges)})
-    for item, last_byte in zip(ranges, last_bytes, strict=True):
-        if (item.start_line, item.end_line) != (lines[item.start_byte], lines[last_byte]):
-            raise InvalidMessageError("The lines of a diagnostic do not match its bytes.")
-    return report
-
-
-def _line_numbers(source: bytes, offsets: set[int]) -> dict[int, int]:
-    """Return the line of each byte offset, reading the source at most once.
-
-    A line break belongs to the line that it ends. The end of the file is a valid offset.
-    """
-    lines: dict[int, int] = {}
-    line = 1
-    position = 0
-    for offset in sorted(offsets):
-        line += source.count(b"\n", position, offset)
-        position = offset
-        lines[offset] = line
-    return lines

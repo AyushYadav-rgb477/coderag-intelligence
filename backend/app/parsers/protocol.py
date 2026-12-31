@@ -14,12 +14,16 @@ MARKER = b"CRP1"
 # The parser process sends this number once, with no content, when it can accept requests.
 READY = 0
 
-# A report with 100 diagnostics needs less than 20 KB, and a test checks that it fits.
-MAX_RESPONSE_BYTES = 64 * 1024
+# The limit for symbols keeps nearly every report below this. A larger one makes the file fail.
+MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 
 
 class InvalidMessageError(Exception):
     """The received bytes are not a message that is allowed here."""
+
+
+class MessageTooLargeError(InvalidMessageError):
+    """The announced content is larger than allowed."""
 
 
 class Reader(Protocol):
@@ -42,14 +46,14 @@ def read_message(stream: Reader, max_bytes: int | None = None) -> tuple[int, byt
 
     Raises:
         EOFError: The other process closed the stream before the message was complete.
-        InvalidMessageError: The header is wrong or announces more than ``max_bytes``. The content
-            is not read then.
+        MessageTooLargeError: The header announces more than ``max_bytes``. The content is not read.
+        InvalidMessageError: The header is wrong.
     """
     marker, number, length = HEADER.unpack(_read_exactly(stream, HEADER.size))
     if marker != MARKER:
         raise InvalidMessageError("The message does not start with the marker.")
     if max_bytes is not None and length > max_bytes:
-        raise InvalidMessageError("The message is larger than allowed.")
+        raise MessageTooLargeError("The message is larger than allowed.")
     return number, _read_exactly(stream, length)
 
 

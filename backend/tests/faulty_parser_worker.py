@@ -17,7 +17,7 @@ from tree_sitter import Parser
 
 from app.ingestion.file_lock import file_lock
 from app.parsers import worker
-from app.parsers.protocol import HEADER, MARKER, Writer
+from app.parsers.protocol import HEADER, MARKER, MAX_RESPONSE_BYTES, Writer
 from app.parsers.protocol import write_message as real_write_message
 from app.parsers.report import ParserLanguage
 
@@ -55,10 +55,18 @@ def answer(parsers: Mapping[ParserLanguage, Parser], request: bytes) -> bytes:
         os.write(1, b"noise")
     if fault == b"not json":
         return b"hello"
+    if fault == b"own parent":
+        report = real_answer(parsers, b"python\n#\ndef f(): pass")
+        return report.replace(b'"parent":null', b'"parent":0')
+    if fault == b"largest answer":
+        return b" " * MAX_RESPONSE_BYTES
+    if fault == b"answer over the limit":
+        return b" " * (MAX_RESPONSE_BYTES + 1)
     if fault in IMPOSSIBLE_REPORTS:
         return (
             b'{"outcome": "partial", "diagnostic_count": 1, "diagnostics": [{"code": "%b", '
-            b'"range": {"start_byte": %d, "end_byte": %d, "start_line": %d, "end_line": %d}}]}'
+            b'"range": {"start_byte": %d, "end_byte": %d, "start_line": %d, "end_line": %d}}], '
+            b'"definitions": [], "imports": [], "module_names": []}'
         ) % IMPOSSIBLE_REPORTS[fault]
     return real_answer(parsers, request)
 
