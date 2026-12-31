@@ -455,6 +455,102 @@ def test_lost_connection_before_the_commit_changes_nothing(
     assert_unlocked(engine)
 
 
+def lose_the_outcome(
+    ingest: Callable[..., IngestionResult],
+    engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    reference: str,
+    *,
+    stored: bool,
+) -> None:
+    """Start an ingestion whose connection breaks, and whose result cannot be checked."""
+
+    def unreachable(*arguments: Any, **options: Any) -> Any:
+        if options.get("wait"):
+            raise OperationalError("connect", None, Exception("The server is gone."))
+        return repository_lock(*arguments, **options)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pipeline, "_commit", lose_connection(engine, stored=stored))
+        patch.setattr(pipeline, "repository_lock", unreachable)
+        with pytest.raises(IngestionOutcomeUnknownError, match="not known"):
+            ingest(reference)
+
+
+@pytest.mark.parametrize("delayed", [False, True])
+def test_failed_ingestion_of_an_older_commit_keeps_the_latest(
+    delayed: bool,
+    ingest: Callable[..., IngestionResult],
+    engine: Engine,
+    source: Path,
+    storage: RepositoryStorage,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The older commit is in the database, but this attempt to ingest it again fails.
+    older = ingest().commit_sha
+    latest = commit_file(source, "second.py", b"")
+    assert ingest().commit_sha == latest
+    before = rows(engine), ids(engine)
+
+    if delayed:
+        lose_the_outcome(ingest, engine, monkeypatch, older, stored=False)
+        with pytest.raises(RepositoryFetchError):
+            ingest("missing")
+    else:
+        with monkeypatch.context() as patch:
+            patch.setattr(pipeline, "_commit", lose_connection(engine, stored=False))
+            with pytest.raises(OperationalError):
+                ingest(older)
+
+    assert stored_commit(storage) == latest
+    assert (rows(engine), ids(engine)) == before
+
+
+@pytest.mark.parametrize("delayed", [False, True])
+def test_repeated_ingestion_of_an_older_commit_can_succeed(
+    delayed: bool,
+    ingest: Callable[..., IngestionResult],
+    engine: Engine,
+    source: Path,
+    storage: RepositoryStorage,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    older = ingest().commit_sha
+    commit_file(source, "second.py", b"")
+    ingest()
+
+    if delayed:
+        lose_the_outcome(ingest, engine, monkeypatch, older, stored=True)
+        with pytest.raises(RepositoryFetchError):
+            ingest("missing")
+    else:
+        monkeypatch.setattr(pipeline, "_commit", lose_connection(engine, stored=True))
+        assert ingest(older).commit_sha == older
+
+    assert stored_commit(storage) == older
+
+
+def test_recovery_without_an_answer_keeps_both_folders(
+    ingest: Callable[..., IngestionResult],
+    engine: Engine,
+    source: Path,
+    storage: RepositoryStorage,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    old = ingest().commit_sha
+    latest = commit_file(source, "second.py", b"")
+    lose_the_outcome(ingest, engine, monkeypatch, "main", stored=False)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pipeline, "was_committed", lambda *_: None)
+        with pytest.raises(RepositoryStorageError, match="cannot be determined"):
+            ingest()
+
+    assert git(storage.path, "rev-parse", FETCHED_REF) == latest
+    assert git(storage.previous, "rev-parse", FETCHED_REF) == old
+    assert storage.pending.exists()
+
+
 @pytest.mark.parametrize("stored", [False, True])
 def test_unknown_outcome_keeps_both_folders_until_the_next_ingestion(
     stored: bool,
@@ -467,16 +563,7 @@ def test_unknown_outcome_keeps_both_folders_until_the_next_ingestion(
     old = ingest().commit_sha
     latest = commit_file(source, "second.py", b"")
 
-    def unreachable(*arguments: Any, **options: Any) -> Any:
-        if options.get("wait"):
-            raise OperationalError("connect", None, Exception("The server is gone."))
-        return repository_lock(*arguments, **options)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(pipeline, "_commit", lose_connection(engine, stored=stored))
-        patch.setattr(pipeline, "repository_lock", unreachable)
-        with pytest.raises(IngestionOutcomeUnknownError, match="not known"):
-            ingest()
+    lose_the_outcome(ingest, engine, monkeypatch, "main", stored=stored)
 
     assert git(storage.path, "rev-parse", FETCHED_REF) == latest
     assert git(storage.previous, "rev-parse", FETCHED_REF) == old
