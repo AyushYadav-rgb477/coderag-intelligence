@@ -88,13 +88,15 @@ wrong arguments and 3 if the database connection broke and the result is not kno
 
 **After a crash or exit code 3:** start the database and run the same command again. It first settles
 the interrupted ingestion. Do not delete files in `.data/repositories` yourself, because a
-`.previous.git` folder can be the only good copy.
+`.previous.git` folder can be the only good copy. The empty `.lock` files are normal and stay there.
 
 If the command says that a `.pending.json` file is damaged, or that the result of an interrupted
-ingestion cannot be determined, both copies are still there. First check that the settings point to the
-database that was used before, and try again. If that does not help, stop all ingestions. Then delete that
-file and the folders in `.data/repositories` whose names start with the same characters, and ingest
-the repository again. This loses only downloaded copies, which are fetched again.
+ingestion cannot be determined, both copies are still there. First check that the settings point to
+the database that was used before, and try again. If that does not help, stop all ingestions. Then
+delete that file and the folders in `.data/repositories` whose names start with the same characters,
+but not the `.lock` file, and ingest the repository again. This loses only downloaded copies, which are fetched again.
+
+Keep the data folder (`CODERAG_DATA_DIR`) on a local disk. Locks are not reliable on network drives.
 
 ### Backend checks
 

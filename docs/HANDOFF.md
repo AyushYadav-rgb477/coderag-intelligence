@@ -28,7 +28,7 @@ Replace outdated content here instead of appending a history.
 
 ## Modified files
 
-In `backend/app/ingestion/`: `pipeline.py`, `repository_storage.py` and `__main__.py` are new, and
+In `backend/app/ingestion/`: `pipeline.py`, `repository_storage.py`, `file_lock.py` and `__main__.py` are new, and
 `repository_fetch.py` and `repository_files.py` changed. Also `backend/app/database/ingestion.py`,
 `backend/app/database/engine.py`, `backend/app/config.py`, the backend tests, `.env.example`,
 `README.md`, and in `docs/`: ADR 0010 with its index, `ARCHITECTURE.md`, `REQUIREMENTS.md`,
@@ -38,7 +38,8 @@ In `backend/app/ingestion/`: `pipeline.py`, `repository_storage.py` and `__main_
 
 - The order of an ingestion, its lock and its recovery are in
   [ADR 0010](decisions/0010-atomic-ingestion-and-recovery.md). Change folders only through
-  `RepositoryStorage`, and only while holding `repository_lock`.
+  `RepositoryStorage`, and only while holding its `lock`. Take that file lock before
+  `repository_lock`, everywhere. Never delete a `.lock` file.
 - No new time limits were added. A database lock wait uses `CODERAG_DATABASE_CONNECT_TIMEOUT_SECONDS`,
   and one statement uses `CODERAG_FETCH_TIMEOUT_SECONDS`. Storing files counts towards the reading
   time limit, because `read_files` includes the time of its caller.
@@ -115,13 +116,10 @@ Run the [backend checks](../README.md#backend-checks) and
 
 ## Known limitations and open questions
 
-- **Open problem in issue 20:** if the database session ends while folders are being replaced, the
-  advisory lock is lost and a second ingestion can change the same folders. An operating system file
-  lock was proposed to the owner. See [ADR 0010](decisions/0010-atomic-ingestion-and-recovery.md).
 - File IDs change when a commit is ingested again. Evaluate upserts before M2 refers to files.
 - Metadata of older commits stays in the database, but only the last ingested commit has its files on
   the disk.
-- Two databases must not share one data folder, because the lock belongs to one database.
+- The data folder must be on a local disk, and must not be shared by two machines or two databases.
 - If the network to the database fails silently, the client can wait longer than the statement limit,
   because PostgreSQL enforces that limit. This does not affect a local database.
 - On Windows, a very long `CODERAG_DATA_DIR` makes Git fail with "Filename too long".
@@ -145,7 +143,6 @@ Run the [backend checks](../README.md#backend-checks) and
 
 ## Decisions requiring owner approval
 
-- The file lock for issue 20, described under the known limitations.
 - Review and merge of the issue 20 pull request, and then closing the M1 milestone.
 - The interface sketch in the original plan shows an Evaluation page, but the task list does
   not include one. It is not in the roadmap unless the owner adds it.

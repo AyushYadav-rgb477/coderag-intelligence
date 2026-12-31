@@ -138,7 +138,7 @@ The first four steps exist and run from the command line. They work as one unit:
 
 ```mermaid
 flowchart TD
-    lock[Lock the repository] --> recover[Settle an interrupted ingestion]
+    lock[Lock the folders, then the database] --> recover[Settle an interrupted ingestion]
     recover --> fetch[Fetch into a temporary folder]
     fetch --> store[Store metadata in one open transaction]
     store --> move[Move the new folder into place, keep the old one]

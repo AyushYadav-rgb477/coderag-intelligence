@@ -13,16 +13,24 @@ have stored everything or nothing, and the error looks the same.
 
 ## Decision
 
-1. **Lock:** take a PostgreSQL advisory lock for the normalized URL before fetching, and hold it
-   until the folders are final. A second ingestion of the repository is rejected at once. The lock
-   belongs to the connection that makes the changes, so a crash releases it and undoes the changes.
+1. **Locks:** take two locks before recovery and fetching, always in this order, and release them in
+   reverse order. If one is held already, the ingestion is rejected at once.
+   - **File lock:** an operating system lock on `<hash>.lock`, where the hash is made from the
+     normalized URL. It protects the folders. It is held until they are final, also while a new
+     database connection is opened. It uses `msvcrt` on Windows and `flock` on Linux.
+   - **Advisory lock:** a PostgreSQL lock for the same URL. It protects the rows, also from an
+     ingestion with another data folder. It belongs to the connection that makes the changes, so it
+     can end while folders are being moved. That is why it is not enough alone.
+
+   Both end with the process, so a crash leaves no lock behind. The lock file is empty and stays
+   forever. If it were deleted, two processes could each lock a different file with the same name.
 2. **Order:** fetch into a temporary folder, store all metadata in one transaction, move the new
    folder into place, commit, then delete the old folder.
 3. **Pending file:** before the folders change, write `<hash>.pending.json`. It names this attempt
    and its database transaction, including the PostgreSQL installation and database. Delete it last.
    Until the result is known, the old repository is kept as `<hash>.previous.git`.
-4. **Failed commit:** never trust the error. Close the connection, take the lock on a new one, and
-   ask PostgreSQL with `pg_xact_status` whether the transaction was committed.
+4. **Failed commit:** never trust the error. Close the connection, take the advisory lock on a new
+   one, and ask PostgreSQL with `pg_xact_status` whether the transaction was committed.
    - Committed: report success and delete the old folder.
    - Rolled back: bring the old folder back and report the error.
    - Not known: change nothing, keep both folders and report an unknown result.
@@ -42,7 +50,12 @@ text is above the limit, it gets a batch of its own.
 
 ## Alternatives
 
-- **Lock file:** works without a database, but it stays behind after a crash.
+- **Only the advisory lock:** if the database session ends while folders are being moved, a second
+  ingestion can start. In a test, the active repository then disappeared.
+- **Only the file lock:** two data folders could be used with one database at the same time.
+- **A lock that is the existence of a file:** it stays behind after a crash.
+- **One folder for each version, with the active one named in the database:** nothing needs to be
+  moved, but it needs a schema change and a cleanup of old versions. Consider it before M8.
 - **Commit first, then move the folder:** a failed move would leave metadata without its files.
 - **Check whether the database has the commit:** simpler, but wrong for a commit that was stored
   before. Its older metadata would make a failed attempt look successful.
@@ -56,11 +69,15 @@ text is above the limit, it gets a batch of its own.
 
 - **File IDs change** when a commit is ingested again. Before M2 lets other tables refer to files,
   evaluate upserts on `(commit_id, path_hash)`, which would keep the IDs.
-- Advisory locks belong to one database. Two databases must not share one data folder.
+- **The data folder must be on a local disk.** On network drives, file locks can be missing or work
+  only on one machine, depending on the server and its settings. The application cannot detect this
+  reliably. An error is shown only if the disk rejects the lock.
+- For the same reason, two machines must not share one data folder.
+- Two databases must not share one data folder. The file lock keeps their ingestions apart, but the
+  folder would match only the database that was used last.
+- One small empty lock file stays for every repository that was ever ingested.
 - PostgreSQL forgets the results of very old transactions, and a restored backup is another
   installation. The result of an old pending file can then not be determined, and the owner follows
   the manual steps in the README.
-- **Open problem:** if the database session ends while the folders are being changed, the lock is lost
-  and another ingestion can change them at the same time. A solution needs the owner's approval.
 - The pending file is written to the disk at once, but folder moves are not. Recovery is designed for
   a crashed process. A power failure can still damage the folder; ingesting again replaces it.
