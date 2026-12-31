@@ -9,7 +9,7 @@ import secrets
 from collections.abc import Callable, Iterator
 
 import pytest
-from database_helpers import CONNECT_ARGUMENTS, open_test_database
+from database_helpers import CONNECT_ARGUMENTS, open_test_database, parse_server_url
 from sqlalchemy import Engine, create_engine, text
 
 TEST_URL_VARIABLE = "CODERAG_TEST_DATABASE_URL"
@@ -28,6 +28,7 @@ def server_url() -> str:
         if os.environ.get("CI"):
             pytest.fail(message)
         pytest.skip(message)
+    parse_server_url(url)  # Reject an unsafe address before the first connection.
     return url
 
 
@@ -35,20 +36,23 @@ def server_url() -> str:
 def new_database(server_url: str) -> Iterator[Callable[[], Engine]]:
     """Return a function that creates an empty database. All of them are dropped at the end."""
     server = create_engine(server_url, isolation_level="AUTOCOMMIT", connect_args=CONNECT_ARGUMENTS)
-    created: list[tuple[str, Engine]] = []
+    names: list[str] = []
+    engines: list[Engine] = []
 
     def create() -> Engine:
         name = f"coderag_test_{secrets.token_hex(8)}"
         with server.connect() as connection:
             connection.execute(text(f'CREATE DATABASE "{name}"'))
+        names.append(name)
         engine = open_test_database(server_url, name)
-        created.append((name, engine))
+        engines.append(engine)
         return engine
 
     yield create
 
-    for name, engine in created:
+    for engine in engines:
         engine.dispose()
-        with server.connect() as connection:
+    with server.connect() as connection:
+        for name in names:
             connection.execute(text(f'DROP DATABASE "{name}"'))
     server.dispose()
