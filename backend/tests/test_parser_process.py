@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -29,8 +30,10 @@ PYTHON = ParserLanguage.PYTHON
 FAULTY_WORKER = Path(__file__).with_name("faulty_parser_worker.py")
 COMPLETE = ParseReport(outcome=ParseOutcome.COMPLETE, diagnostics=(), diagnostic_count=0)
 
-# Long enough to start Python on a busy computer, because the limit applies to the start too.
-TIMEOUT_SECONDS = 3
+# The limit of tests that wait for it. It must be long enough to start Python on a busy computer,
+# because it applies to the start too. Other tests use a longer one, which costs them no time.
+TIMEOUT_SECONDS = 5
+PATIENT_SECONDS = 20
 # The parser process ends itself after twice the limit. Anything faster is the application's work.
 WATCHDOG_SECONDS = 2 * TIMEOUT_SECONDS
 
@@ -55,7 +58,7 @@ time.sleep(60)
 @pytest.fixture(scope="module")
 def parser() -> Iterator[ParserProcess]:
     """The real parser process, shared by the tests that do not break it."""
-    with ParserProcess(10) as process:
+    with ParserProcess(PATIENT_SECONDS) as process:
         yield process
 
 
@@ -68,6 +71,13 @@ def lock_path(tmp_path: Path) -> Path:
 @pytest.fixture
 def faulty(monkeypatch: pytest.MonkeyPatch, lock_path: Path) -> Iterator[ParserProcess]:
     monkeypatch.setattr(parser_process, "WORKER", (str(FAULTY_WORKER), str(lock_path)))
+    with ParserProcess(PATIENT_SECONDS) as process:
+        yield process
+
+
+@pytest.fixture
+def impatient(faulty: ParserProcess) -> Iterator[ParserProcess]:
+    """Like ``faulty``, for tests that reach the time limit."""
     with ParserProcess(TIMEOUT_SECONDS) as process:
         yield process
 
@@ -91,6 +101,17 @@ def fails_with(process: ParserProcess, fault: str) -> DiagnosticCode:
     assert process.parse(b"y = 2\n", PYTHON) == COMPLETE
     assert running(process) is not old
     return report.diagnostics[0].code
+
+
+def first_line(process: subprocess.Popen[str], seconds: float) -> str:
+    """Wait for a line of output. After the time limit, stop the process and return no text."""
+    assert process.stdout is not None
+    timer = threading.Timer(seconds, process.kill)
+    timer.start()
+    try:
+        return process.stdout.readline()
+    finally:
+        timer.cancel()
 
 
 def is_locked(path: Path) -> bool:
@@ -170,28 +191,28 @@ def test_crash_costs_only_one_file(faulty: ParserProcess, fault: str) -> None:
 
 
 @pytest.mark.parametrize("fault", ["hang", "cut and hang"])
-def test_application_stops_a_hanging_parser(faulty: ParserProcess, fault: str) -> None:
-    faulty.parse(b"", PYTHON)
+def test_application_stops_a_hanging_parser(impatient: ParserProcess, fault: str) -> None:
+    impatient.parse(b"", PYTHON)
 
     started = time.monotonic()
-    report = faulty.parse(f"# fault: {fault}\n".encode(), PYTHON)
+    report = impatient.parse(f"# fault: {fault}\n".encode(), PYTHON)
     seconds = time.monotonic() - started
 
     assert report == ParseReport.failed(DiagnosticCode.TIMEOUT)
     assert TIMEOUT_SECONDS <= seconds < WATCHDOG_SECONDS - 1
-    assert faulty.parse(b"x = 1\n", PYTHON) == COMPLETE
+    assert impatient.parse(b"x = 1\n", PYTHON) == COMPLETE
 
 
-def test_parser_that_stops_reading_is_stopped(faulty: ParserProcess) -> None:
+def test_parser_that_stops_reading_is_stopped(impatient: ParserProcess) -> None:
     """The source is larger than the buffer of a pipe, so sending it blocks."""
-    assert faulty.parse(b"# fault: answer and hang\n", PYTHON) == COMPLETE
+    assert impatient.parse(b"# fault: answer and hang\n", PYTHON) == COMPLETE
 
     started = time.monotonic()
-    report = faulty.parse(b"x = 1\n" * 170_000, PYTHON)
+    report = impatient.parse(b"x = 1\n" * 170_000, PYTHON)
 
     assert report == ParseReport.failed(DiagnosticCode.TIMEOUT)
     assert time.monotonic() - started < WATCHDOG_SECONDS - 1
-    assert faulty.parse(b"x = 1\n", PYTHON) == COMPLETE
+    assert impatient.parse(b"x = 1\n", PYTHON) == COMPLETE
 
 
 @pytest.mark.parametrize(
@@ -353,9 +374,26 @@ def test_printed_text_does_not_disturb_the_answers(faulty: ParserProcess) -> Non
 
 def test_process_that_ends_between_files_is_not_the_next_files_fault(faulty: ParserProcess) -> None:
     assert faulty.parse(b"# fault: answer and exit\n", PYTHON) == COMPLETE
-    running(faulty).wait(TIMEOUT_SECONDS)
+    running(faulty).wait(PATIENT_SECONDS)
 
     assert faulty.parse(b"x = 1\n", PYTHON) == COMPLETE
+
+
+def test_refused_stop_of_an_ending_process_is_not_an_error(
+    faulty: ParserProcess, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows can refuse to stop a process that is already ending."""
+
+    def refuse(process: subprocess.Popen[bytes]) -> None:
+        raise PermissionError
+
+    faulty.parse(b"", PYTHON)
+    monkeypatch.setattr(subprocess.Popen, "kill", refuse)
+
+    report = faulty.parse(b"# fault: exit\n", PYTHON)
+
+    assert report == ParseReport.failed(DiagnosticCode.PARSER_CRASHED)
+    monkeypatch.undo()  # Closing the fixture must be able to stop its process.
 
 
 def test_interrupted_file_does_not_affect_the_next_one(
@@ -419,7 +457,7 @@ def test_process_gets_no_secrets(monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     monkeypatch.setenv("CODERAG_DATABASE_PASSWORD", "hunter2")
     monkeypatch.setattr(parser_process, "WORKER", ("-c", code))
 
-    with ParserProcess(10) as process, pytest.raises(ParserProcessError):
+    with ParserProcess(PATIENT_SECONDS) as process, pytest.raises(ParserProcessError):
         process.parse(b"", PYTHON)
 
     environment = path.read_text(encoding="utf-8")
@@ -449,8 +487,7 @@ def test_parser_ends_when_the_application_is_killed(lock_path: Path, fault: str)
     )  # fmt: skip
     with application:
         try:
-            assert application.stdout is not None
-            assert application.stdout.readline() == "ready\n"
+            assert first_line(application, 2 * WATCHDOG_SECONDS) == "ready\n"
             assert is_locked(lock_path)
         finally:
             application.kill()
@@ -459,6 +496,16 @@ def test_parser_ends_when_the_application_is_killed(lock_path: Path, fault: str)
     while is_locked(lock_path):
         assert time.monotonic() < deadline
         time.sleep(0.05)
+
+
+def test_waiting_for_a_line_is_bounded() -> None:
+    silent = [sys.executable, "-c", "import time; time.sleep(60)"]
+    begin = time.monotonic()
+
+    with subprocess.Popen(silent, stdout=subprocess.PIPE, text=True) as process:
+        assert first_line(process, 0.5) == ""
+
+    assert time.monotonic() - begin < 10
 
 
 class SlowStream(io.BytesIO):

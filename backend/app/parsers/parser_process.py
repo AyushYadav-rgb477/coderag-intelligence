@@ -10,6 +10,7 @@ import subprocess
 import sys
 from collections.abc import Callable
 from concurrent.futures import Future
+from contextlib import suppress
 from pathlib import Path
 from threading import Thread
 from types import TracebackType
@@ -116,7 +117,9 @@ class ParserProcess:
         self._process = self._thread = None
         if process is None:
             return
-        process.kill()
+        # Windows can refuse this for a process that is already ending. The wait below then decides.
+        with suppress(PermissionError):
+            process.kill()
         try:
             process.wait(self._timeout_seconds)
         except subprocess.TimeoutExpired:
