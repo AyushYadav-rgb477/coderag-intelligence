@@ -90,7 +90,9 @@ wrong arguments and 3 if the database connection broke and the result is not kno
 the interrupted ingestion. Do not delete files in `.data/repositories` yourself, because a
 `.previous.git` folder can be the only good copy.
 
-If the command says that a `.pending.json` file is damaged, stop all ingestions. Then delete that
+If the command says that a `.pending.json` file is damaged, or that the result of an interrupted
+ingestion cannot be determined, both copies are still there. First check that the settings point to the
+database that was used before, and try again. If that does not help, stop all ingestions. Then delete that
 file and the folders in `.data/repositories` whose names start with the same characters, and ingest
 the repository again. This loses only downloaded copies, which are fetched again.
 

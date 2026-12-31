@@ -115,6 +115,9 @@ Run the [backend checks](../README.md#backend-checks) and
 
 ## Known limitations and open questions
 
+- **Open problem in issue 20:** if the database session ends while folders are being replaced, the
+  advisory lock is lost and a second ingestion can change the same folders. An operating system file
+  lock was proposed to the owner. See [ADR 0010](decisions/0010-atomic-ingestion-and-recovery.md).
 - File IDs change when a commit is ingested again. Evaluate upserts before M2 refers to files.
 - Metadata of older commits stays in the database, but only the last ingested commit has its files on
   the disk.
@@ -142,6 +145,7 @@ Run the [backend checks](../README.md#backend-checks) and
 
 ## Decisions requiring owner approval
 
+- The file lock for issue 20, described under the known limitations.
 - Review and merge of the issue 20 pull request, and then closing the M1 milestone.
 - The interface sketch in the original plan shows an Evaluation page, but the task list does
   not include one. It is not in the roadmap unless the owner adds it.
