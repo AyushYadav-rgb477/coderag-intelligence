@@ -4,8 +4,11 @@ version = "0.1.0"
 description = "Backend for CodeRAG Intelligence"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "alembic>=1.20.1,<1.21",
+    "psycopg[binary]>=3.3.11,<3.4",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
+    "sqlalchemy>=2.1.10,<2.2",
 ]
 
 [tool.uv]
@@ -38,6 +41,11 @@ select = [
 strict = true
 files = ["app", "tests"]
 plugins = ["pydantic.mypy"]
+
+[tool.alembic]
+script_location = "%(here)s/app/database/migrations"
+prepend_sys_path = ["%(here)s"]
+file_template = "%%(rev)s_%%(slug)s"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
