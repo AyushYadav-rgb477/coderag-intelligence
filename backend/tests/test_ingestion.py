@@ -146,6 +146,19 @@ def ids(engine: Engine) -> tuple[list[Row], list[Row]]:
     return [tuple(row) for row in repositories], [tuple(row) for row in commits]
 
 
+def file_versions(engine: Engine) -> dict[tuple[str, str], tuple[int, str]]:
+    """The ID of every file by commit and path, with the number of the transaction that wrote it."""
+    statement = select(Commit.commit_sha, File.path, File.id, text("files.xmin::text")).join(
+        Commit, Commit.id == File.commit_id
+    )
+    with engine.connect() as connection:
+        return {(sha, path): (id_, xmin) for sha, path, id_, xmin in connection.execute(statement)}
+
+
+def file_ids(engine: Engine) -> dict[tuple[str, str], int]:
+    return {key: id_ for key, (id_, _) in file_versions(engine).items()}
+
+
 def stored_commit(storage: RepositoryStorage) -> str | None:
     """The commit in the data folder, after checking that nothing else is left."""
     folder = storage.path.parent
@@ -212,20 +225,22 @@ def test_same_commit_twice_gives_the_same_metadata(
     ingest: Callable[..., IngestionResult], engine: Engine, storage: RepositoryStorage
 ) -> None:
     first = ingest()
-    before = rows(engine), ids(engine)
+    before = rows(engine), ids(engine), file_versions(engine)
 
     second = ingest()
 
     assert second.files == first.files
-    assert (rows(engine), ids(engine)) == before
+    # The same row versions also show that unchanged files were not written again.
+    assert (rows(engine), ids(engine), file_versions(engine)) == before
     assert stored_commit(storage) == first.commit_sha
 
 
-def test_changed_filter_settings_replace_the_files(
+def test_changed_filter_settings_update_the_files_and_keep_their_ids(
     ingest: Callable[..., IngestionResult], engine: Engine
 ) -> None:
     ingest()
-    before = ids(engine)
+    before = ids(engine), file_ids(engine)
+    original = rows(engine)
 
     result = ingest(excluded_files=("src",))
 
@@ -236,7 +251,77 @@ def test_changed_filter_settings_replace_the_files(
         "image.png": "binary",
         "src/first.py": "excluded_by_configuration",
     }
-    assert ids(engine) == before
+    # Every column of the file belongs to the new result, not only its reason.
+    [skipped] = [row for row in rows(engine) if row[2] == "src/first.py"]
+    assert skipped[4:] == ("excluded_by_configuration", None, None, None, None)
+    assert (ids(engine), file_ids(engine)) == before
+
+    ingest()
+    assert rows(engine) == original
+    assert (ids(engine), file_ids(engine)) == before
+
+
+def store(engine: Engine, files: list[SkippedFile], commit_sha: str = "a" * 40) -> None:
+    with engine.connect() as connection:
+        store_files(connection, URL, commit_sha, files, max_batch_bytes=BYTES_PER_MB)
+        connection.commit()
+
+
+def test_files_that_are_no_longer_listed_are_deleted(engine: Engine) -> None:
+    # More than one batch, with files that disappear, stay and arrive in different batches.
+    files = [SkippedFile(f"{n}", f"{n:064x}", SkipReason.BINARY) for n in range(2600)]
+    store(engine, files[:2500])
+    store(engine, files[:2500], "b" * 40)
+    before = file_ids(engine)
+
+    store(engine, files[1:1200] + files[1201:])
+
+    after = file_ids(engine)
+    first = {path: id_ for (sha, path), id_ in after.items() if sha == "a" * 40}
+    assert set(first) == {file.path for file in files} - {"0", "1200"}
+    # Files that stayed keep their IDs, and new files never get the ID of an older one.
+    assert all(before.get(("a" * 40, path), id_) == id_ for path, id_ in first.items())
+    assert {first[str(n)] for n in range(2500, 2600)}.isdisjoint(before.values())
+    # Another commit with the same paths is not touched.
+    other = {key: id_ for key, id_ in after.items() if key[0] == "b" * 40}
+    assert other == {key: id_ for key, id_ in before.items() if key[0] == "b" * 40}
+    assert len(other) == 2500
+
+
+def test_commit_without_files_deletes_all_of_them(engine: Engine) -> None:
+    store(engine, [SkippedFile("a", "0" * 64, SkipReason.BINARY)])
+
+    store(engine, [])
+
+    assert rows(engine) == []
+
+
+@pytest.mark.parametrize("distance", [1, 1000])
+def test_repeated_path_is_rejected_and_changes_nothing(distance: int, engine: Engine) -> None:
+    store(engine, [SkippedFile("0", f"{0:064x}", SkipReason.BINARY)])
+    before = rows(engine), file_versions(engine)
+    files = [SkippedFile(f"{n}", f"{n:064x}", SkipReason.LFS_POINTER) for n in range(distance)]
+
+    # The repeated path is in the same batch, or in the next one.
+    with pytest.raises(IntegrityError):
+        store(engine, [*files, SkippedFile("0", f"{0:064x}", SkipReason.SYMBOLIC_LINK)])
+
+    assert (rows(engine), file_versions(engine)) == before
+
+
+def test_failure_undoes_updates_and_deletions(engine: Engine) -> None:
+    files = [SkippedFile(f"{n}", f"{n:064x}", SkipReason.BINARY) for n in range(2500)]
+    store(engine, files)
+    before = rows(engine), file_versions(engine)
+
+    changed = [SkippedFile(f"{n}", f"{n:064x}", SkipReason.LFS_POINTER) for n in range(2000)]
+    with engine.connect() as connection:
+        store_files(connection, URL, "a" * 40, changed, max_batch_bytes=BYTES_PER_MB)
+        reasons = connection.execute(select(File.skip_reason)).scalars().all()
+        assert reasons == ["lfs_pointer"] * 2000
+        connection.rollback()
+
+    assert (rows(engine), file_versions(engine)) == before
 
 
 def test_another_commit_keeps_the_metadata_of_the_first(
@@ -264,7 +349,7 @@ def test_failure_after_several_batches_changes_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     old = ingest().commit_sha if ingested_before else None
-    before = rows(engine), ids(engine)
+    before = rows(engine), ids(engine), file_versions(engine)
     commit_file(source, "second.py", b"")
     batches: list[int] = []
 
@@ -284,7 +369,7 @@ def test_failure_after_several_batches_changes_nothing(
         ingest()
 
     assert batches == [1000, 1000]
-    assert (rows(engine), ids(engine)) == before
+    assert (rows(engine), ids(engine), file_versions(engine)) == before
     assert stored_commit(storage) == old
     assert_unlocked(engine, storage)
 

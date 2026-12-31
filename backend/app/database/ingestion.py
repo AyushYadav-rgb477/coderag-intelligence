@@ -9,7 +9,21 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from psycopg.errors import LockNotAvailable
-from sqlalchemy import Connection, Engine, delete, func, insert, select, text
+from sqlalchemy import (
+    Column,
+    Connection,
+    Engine,
+    LargeBinary,
+    MetaData,
+    Table,
+    delete,
+    exists,
+    func,
+    insert,
+    select,
+    text,
+    tuple_,
+)
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.exc import DataError, OperationalError, SQLAlchemyError
 
@@ -24,6 +38,16 @@ DATABASE_ID = """
 (SELECT system_identifier FROM pg_control_system())
     || '/' || (SELECT oid FROM pg_database WHERE datname = current_database())
 """
+
+# The files of the current ingestion. PostgreSQL deletes this table when the transaction ends, and
+# other connections cannot see it. It is not part of the schema, so it needs no migration.
+_SEEN_FILES = Table(
+    "seen_files",
+    MetaData(),
+    Column("path_hash", LargeBinary, primary_key=True),
+    prefixes=["TEMPORARY"],
+    postgresql_on_commit="DROP",
+)
 
 
 class RepositoryBusyError(Exception):
@@ -103,16 +127,17 @@ def store_files(
     files: Iterable[IncludedFile | SkippedFile],
     max_batch_bytes: int,
 ) -> FileSummary:
-    """Replace the files of one commit, without committing the transaction.
+    """Make the stored files of one commit match ``files``, without committing the transaction.
 
-    The rows of the repository and the commit are kept if they exist. The files are deleted and
-    inserted again, so their IDs change.
+    Rows that exist already keep their IDs: those of the repository, the commit, and every file
+    with the same path. Files that are no longer listed are deleted. Call this once for each
+    transaction.
 
     A batch has at most ``BATCH_ROWS`` rows and ``max_batch_bytes`` of path text. A single longer
     path gets its own batch.
     """
     commit_id = _commit_id(connection, _repository_id(connection, url), commit_sha)
-    connection.execute(delete(File).where(File.commit_id == commit_id))
+    _SEEN_FILES.create(connection, checkfirst=False)
 
     summary = FileSummary()
     batch: list[dict[str, Any]] = []
@@ -120,7 +145,7 @@ def store_files(
     for file in files:
         path_bytes = len(file.path.encode())
         if batch and (len(batch) == BATCH_ROWS or batch_bytes + path_bytes > max_batch_bytes):
-            connection.execute(insert(File), batch)
+            _store_batch(connection, batch)
             batch = []
             batch_bytes = 0
         batch.append(_file_row(commit_id, file))
@@ -131,8 +156,37 @@ def store_files(
         else:
             summary.skipped[file.reason] += 1
     if batch:
-        connection.execute(insert(File), batch)
+        _store_batch(connection, batch)
+    connection.execute(
+        delete(File).where(
+            File.commit_id == commit_id,
+            ~exists().where(_SEEN_FILES.c.path_hash == File.path_hash),
+        )
+    )
     return summary
+
+
+def _store_batch(connection: Connection, batch: list[dict[str, Any]]) -> None:
+    """Insert new files and update changed ones."""
+    # This also rejects a repeated path. The next statement alone would overwrite the first one.
+    connection.execute(insert(_SEEN_FILES), [{"path_hash": row["path_hash"]} for row in batch])
+
+    statement = postgresql_insert(File)
+    changes = {
+        column.name: statement.excluded[column.name]
+        for column in File.__table__.columns
+        if column.name not in ("id", "commit_id", "path_hash")
+    }
+    stored = tuple_(*(File.__table__.columns[name] for name in changes))
+    connection.execute(
+        statement.on_conflict_do_update(
+            index_elements=[File.commit_id, File.path_hash],
+            set_=changes,
+            # Do not write unchanged rows again, because PostgreSQL would store a new copy of each.
+            where=stored.is_distinct_from(tuple_(*changes.values())),
+        ),
+        batch,
+    )
 
 
 def current_transaction_id(connection: Connection) -> str:
