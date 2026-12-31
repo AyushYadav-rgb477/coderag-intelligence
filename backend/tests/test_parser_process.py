@@ -194,16 +194,27 @@ def test_parser_that_stops_reading_is_stopped(faulty: ParserProcess) -> None:
     assert faulty.parse(b"x = 1\n", PYTHON) == COMPLETE
 
 
-@pytest.mark.parametrize("fault", ["wrong number", "wrong marker", "too large", "not json"])
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "wrong number",
+        "wrong marker",
+        "too large",
+        "not json",
+        "wrong line",
+        "wide missing token",
+    ],
+)
 def test_wrong_answer_costs_only_one_file(faulty: ParserProcess, fault: str) -> None:
     assert fails_with(faulty, fault) is DiagnosticCode.INVALID_RESPONSE
 
 
-def report_json(outcome: str, count: int, *ranges: tuple[int, int, int, int]) -> bytes:
+Range = tuple[int, int, int, int]
+
+
+def report_json(outcome: str, count: int, *ranges: Range, code: str = "syntax_error") -> bytes:
     names = ("start_byte", "end_byte", "start_line", "end_line")
-    items = [
-        {"code": "syntax_error", "range": dict(zip(names, item, strict=True))} for item in ranges
-    ]
+    items = [{"code": code, "range": dict(zip(names, item, strict=True))} for item in ranges]
     return json.dumps(
         {"outcome": outcome, "diagnostics": items, "diagnostic_count": count}
     ).encode()
@@ -245,10 +256,75 @@ def test_wrong_report_is_rejected(content: bytes) -> None:
         read_report(content, b"x = )\n")
 
 
-def test_correct_report_is_accepted() -> None:
-    report = read_report(report_json("partial", 1, (0, 6, 1, 2)), b"x = )\n")
+@pytest.mark.parametrize(
+    ("source", "position"),
+    [
+        pytest.param(b"x\ny", (0, 1, 1, 1), id="first line"),
+        pytest.param(b"x\ny", (2, 3, 2, 2), id="last line without line break"),
+        pytest.param(b"x = )\n", (0, 6, 1, 1), id="ends with the line break"),
+        pytest.param(b"x\ny\n", (0, 4, 1, 2), id="whole file"),
+        pytest.param(b"x\ny", (0, 3, 1, 2), id="several lines"),
+        pytest.param(b"x\r\ny\r\n", (0, 2, 1, 1), id="crlf, up to the cr"),
+        pytest.param(b"x\r\ny\r\n", (3, 6, 2, 2), id="crlf, with the line break"),
+        pytest.param(b"x\ry", (2, 3, 1, 1), id="cr does not end a line"),
+        pytest.param("ä\n名\n".encode(), (3, 6, 2, 2), id="unicode"),
+        pytest.param(b"\xef\xbb\xbfx\ny", (3, 4, 1, 1), id="after a bom"),
+        pytest.param(b"\xef\xbb\xbfx\ny", (5, 6, 2, 2), id="line after a bom"),
+    ],
+)
+def test_position_must_match_the_lines_of_the_source(source: bytes, position: Range) -> None:
+    start, end, first, last = position
 
-    assert report.diagnostic_count == 1
+    report = read_report(report_json("partial", 1, position), source)
+
+    assert report.diagnostics[0].range is not None
+    assert tuple(report.diagnostics[0].range.model_dump().values()) == position
+    for wrong in ((start, end, first, last + 1), (start, end, first + 1, last + 1)):
+        with pytest.raises(InvalidMessageError):
+            read_report(report_json("partial", 1, wrong), source + b"\n\n")
+
+
+@pytest.mark.parametrize(
+    ("source", "offset", "line"),
+    [
+        pytest.param(b"", 0, 1, id="empty file"),
+        pytest.param(b"x\ny", 1, 1, id="before the line break"),
+        pytest.param(b"x\ny", 2, 2, id="after the line break"),
+        pytest.param(b"x\ny", 3, 2, id="end without line break"),
+        pytest.param(b"x\n", 2, 2, id="end after the line break"),
+        pytest.param(b"x\r\n", 2, 1, id="inside crlf"),
+        pytest.param(b"x\r\n", 3, 2, id="end after crlf"),
+        pytest.param(b"\xef\xbb\xbf", 3, 1, id="end after a bom"),
+    ],
+)
+def test_missing_token_has_an_empty_range_on_the_right_line(
+    source: bytes, offset: int, line: int
+) -> None:
+    def read(position: Range) -> ParseReport:
+        return read_report(report_json("partial", 1, position, code="missing_token"), source)
+
+    assert read((offset, offset, line, line)).diagnostic_count == 1
+    with pytest.raises(InvalidMessageError):
+        read((offset, offset, line + 1, line + 1))
+    with pytest.raises(InvalidMessageError):
+        read((offset, offset, line, line + 1))
+
+
+def test_missing_token_with_bytes_is_rejected() -> None:
+    with pytest.raises(ValidationError):
+        read_report(report_json("partial", 1, (0, 1, 1, 1), code="missing_token"), b"x\ny")
+
+
+def test_one_wrong_position_among_many_is_found() -> None:
+    source = b"x\n" * 100
+    ranges = [(2 * index, 2 * index + 1, index + 1, index + 1) for index in range(100)]
+    assert read_report(report_json("partial", 100, *ranges), source).diagnostic_count == 100
+
+    for index in (0, 50, 99):
+        wrong = ranges.copy()
+        wrong[index] = (2 * index, 2 * index + 1, index + 2, index + 2)
+        with pytest.raises(InvalidMessageError):
+            read_report(report_json("partial", 100, *wrong), source)
 
 
 def test_printed_text_does_not_disturb_the_answers(faulty: ParserProcess) -> None:

@@ -24,6 +24,12 @@ from app.parsers.report import ParserLanguage
 real_answer = worker.answer
 fault = b""
 
+# Reports that follow the JSON format but cannot be about the file. Their first line is line 1.
+IMPOSSIBLE_REPORTS = {
+    b"wrong line": (b"syntax_error", 0, 1, 2, 2),
+    b"wide missing token": (b"missing_token", 0, 1, 1, 1),
+}
+
 
 def hang() -> None:
     """Block inside native code without releasing the GIL, so that no Python code can run."""
@@ -49,6 +55,11 @@ def answer(parsers: Mapping[ParserLanguage, Parser], request: bytes) -> bytes:
         os.write(1, b"noise")
     if fault == b"not json":
         return b"hello"
+    if fault in IMPOSSIBLE_REPORTS:
+        return (
+            b'{"outcome": "partial", "diagnostic_count": 1, "diagnostics": [{"code": "%b", '
+            b'"range": {"start_byte": %d, "end_byte": %d, "start_line": %d, "end_line": %d}}]}'
+        ) % IMPOSSIBLE_REPORTS[fault]
     return real_answer(parsers, request)
 
 
