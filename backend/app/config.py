@@ -8,6 +8,29 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
+# Files that often hold passwords or private keys. The last matching pattern decides.
+SENSITIVE_FILES = (
+    ".env",
+    ".env.*",
+    "*.env",
+    "!.env.example",
+    "*.pem",
+    "*.key",
+    "*.p12",
+    "*.pfx",
+    "*.jks",
+    "*.keystore",
+    "id_rsa",
+    "id_dsa",
+    "id_ecdsa",
+    "id_ed25519",
+    ".netrc",
+    ".npmrc",
+    ".pypirc",
+    ".git-credentials",
+    ".htpasswd",
+)
+
 
 class Settings(BaseSettings):
     """Typed settings with safe defaults for local development.
@@ -34,9 +57,22 @@ class Settings(BaseSettings):
     data_dir: Path = Path(".data")
     max_repository_mb: PositiveInt = 200
     fetch_timeout_seconds: PositiveInt = 120
+    max_file_mb: PositiveInt = 1
+    max_included_files: PositiveInt = 5000
+    max_source_mb: PositiveInt = 50
+    excluded_files: tuple[str, ...] = SENSITIVE_FILES
 
     @field_validator("data_dir", mode="after")
     @classmethod
     def resolve_data_dir(cls, value: Path) -> Path:
         """Resolve relative paths from the project root, not the current directory."""
         return (PROJECT_ROOT / value).resolve()
+
+    @field_validator("excluded_files", mode="after")
+    @classmethod
+    def reject_patterns_that_never_match(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        """Reject patterns such as ``secrets/``, which would silently exclude nothing."""
+        for pattern in value:
+            if "" in pattern.removeprefix("!").split("/"):
+                raise ValueError(f"Pattern {pattern!r} is empty or has an empty path part.")
+        return value

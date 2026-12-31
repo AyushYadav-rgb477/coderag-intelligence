@@ -22,9 +22,9 @@ from app.ingestion.repository_fetch import (
     RepositoryFetchTimeoutError,
     RepositoryTooLargeError,
     _fetch,
-    _git_environment,
     _run_limited,
     fetch_repository,
+    git_environment,
     repository_path,
 )
 from app.ingestion.repository_reference import RepositoryReference, parse_reference
@@ -40,7 +40,7 @@ def git(directory: Path, *arguments: str) -> str:
     result = subprocess.run(
         ["git", *identity, *arguments],
         cwd=directory,
-        env=_git_environment(directory, "file"),
+        env=git_environment(directory, "file"),
         check=True,
         capture_output=True,
         text=True,
@@ -281,7 +281,7 @@ def test_secrets_are_not_passed_to_git(tmp_path: Path, monkeypatch: pytest.Monke
     monkeypatch.setenv("GROQ_API_KEY", "s3cret")
     monkeypatch.setenv("GIT_ASKPASS", "s3cret")
 
-    assert "s3cret" not in _git_environment(tmp_path, "https").values()
+    assert "s3cret" not in git_environment(tmp_path, "https").values()
 
 
 def test_too_large_repository_is_rejected_and_removed(source: Path, destination: Path) -> None:

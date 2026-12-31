@@ -44,7 +44,16 @@ def test_invalid_value_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
         Settings()
 
 
-@pytest.mark.parametrize("name", ["CODERAG_MAX_REPOSITORY_MB", "CODERAG_FETCH_TIMEOUT_SECONDS"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "CODERAG_MAX_REPOSITORY_MB",
+        "CODERAG_FETCH_TIMEOUT_SECONDS",
+        "CODERAG_MAX_FILE_MB",
+        "CODERAG_MAX_INCLUDED_FILES",
+        "CODERAG_MAX_SOURCE_MB",
+    ],
+)
 @pytest.mark.parametrize("value", ["0", "-1", "many"])
 def test_limits_must_be_positive_numbers(
     monkeypatch: pytest.MonkeyPatch, name: str, value: str
@@ -53,6 +62,28 @@ def test_limits_must_be_positive_numbers(
 
     with pytest.raises(ValidationError):
         Settings()
+
+
+def test_default_source_limits() -> None:
+    settings = Settings()
+
+    assert settings.max_file_mb == 1
+    assert settings.max_included_files == 5000
+    assert settings.max_source_mb == 50
+
+
+def test_excluded_files_are_a_json_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CODERAG_EXCLUDED_FILES", '["*.secret", "!a.secret"]')
+    assert Settings().excluded_files == ("*.secret", "!a.secret")
+
+    monkeypatch.setenv("CODERAG_EXCLUDED_FILES", "[]")
+    assert Settings().excluded_files == ()
+
+
+@pytest.mark.parametrize("pattern", ["", "!", "secrets/", "/.env", "a//b"])
+def test_pattern_that_never_matches_is_rejected(pattern: str) -> None:
+    with pytest.raises(ValidationError, match="empty"):
+        Settings(excluded_files=(pattern,))
 
 
 def test_relative_data_dir_ignores_current_directory(
