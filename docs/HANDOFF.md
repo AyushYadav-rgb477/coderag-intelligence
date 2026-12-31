@@ -44,6 +44,8 @@ and `faulty_parser_worker.py`. In `docs/`: ADR 0013, the status of ADR 0012, the
   extraction with Python's `ast`, as the tests do.
 - `symbols.py` must not use recursion, `node.children` or `node.parent`. The first two fail or need
   much memory with hostile files, and the last one is slow.
+- The text of a module name in the source can be as long as the file. Read it once for each
+  statement, and keep the check that names of one import statement do not overlap.
 - A file above a symbol limit fails as a whole. Never return only a part of its symbols.
 - Tree-sitter can set `has_error` without showing an error node, because it hides some tokens.
   Decide with `ParseReport.outcome`, not by searching for error nodes.

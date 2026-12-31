@@ -37,8 +37,10 @@ open.
 7. **Kinds** are function, class, method, class method, static method, and the getter, setter and
    deleter of a property. They come only from the names of the decorators: `classmethod`,
    `staticmethod`, `property` and `cached_property`, also after a dot as in
-   `functools.cached_property`, and `name.setter` above a method with the same name.
-8. **Docstrings** are plain strings that are the first statement of a definition.
+   `functools.cached_property`, and `name.setter` above a method with the same name. Parentheses, as
+   in `@(staticmethod)`, change nothing. If several decorators are known, the first one decides.
+8. **Docstrings** are plain strings that are the first statement of a definition, also if they are
+   written in several parts. Parentheses around them are allowed and are not part of the range.
 
 ### Imports and module-level names
 
@@ -62,6 +64,11 @@ open.
   symbol. `from a import b as c, d` counts as two, and `a = b = 1` too.
 - The parser process checks the number and the names before it keeps a symbol, and the size of the
   finished JSON text before it sends it. The application checks all three again.
+- Python allows spaces and continued lines around the dots of a module name. They are removed before
+  the characters are counted. Such text can be as long as the file, so each process reads the module
+  only once for each statement. The names of an import statement must not overlap, so even a wrong
+  report cannot make the application read the same text again and again.
+- Names of decorators are not recorded, so they have no limit.
 - A file above a limit **fails as a whole**. A report with only some of its symbols would look
   complete.
 - The parser process may report only these three failures. It has worked correctly then and is kept.
@@ -78,7 +85,8 @@ A report is rejected as `invalid_response` unless:
 - decorators, signature, name and docstring lie in the right order inside their definition;
 - functions directly inside a class, and only these, are methods;
 - there is a valid name at each position of a name;
-- imports and module-level names are in source order and complete.
+- imports and module-level names are in source order and complete, and all names of a
+  `from ... import` statement have the same module.
 
 **This proves that a report fits the file, not that it is right.** If the parser process returned
 the position of the keyword `import` as a name, nobody would notice. Correct extraction is what the
@@ -120,13 +128,20 @@ What this does not show:
 
 - **Files with syntax errors were not compared**, because `ast` returns nothing for them. The
   accuracy there is not known.
-- `ast` does not say what a decorator means. Static methods, class methods and properties are only
-  covered by the tests.
+- `ast` does not say what a decorator means. For the comparison of method kinds, a script applied
+  point 7 to the `ast` tree. All 144,288 definitions agreed, except for one in CPython with both
+  `@classmethod` and `@property`, where the script used the last decorator instead of the first.
 - Both programs follow the same written rules of this record, so a wrong rule would not be found.
 - In 183 files, the last line of a definition differs from `ast` before trailing comments are
   removed. That follows from point 6.
 
-About 420,000 random mixes of Python tokens gave no report that the application rejected. Nearly all
+The start and end bytes of all 20,916 docstrings in the compared files were equal too.
+
+These repositories contain few unusual spellings. So 26,401 valid files were generated, with random
+parentheses around decorators and docstrings, and random spaces in module names. The kinds of their
+79,203 methods, the bytes of their 25,309 docstrings and their imports agreed with `ast`.
+
+About 540,000 random mixes of Python tokens gave no report that the application rejected. Nearly all
 of them have syntax errors.
 
 **Size and time** on the laptop of ADR 0012, in one process without isolation:
@@ -152,7 +167,6 @@ of them have syntax errors.
 - Issue 30 can build chunks from exact ranges, and M5 can resolve imports without parsing again.
 - Kinds describe the source, not the behavior. A decorator with another name, or a name that was
   assigned again, is not recognized. `__new__` is a method.
-- A docstring in parentheses is not recognized, although Python accepts it.
 - A partial file can miss symbols or contain wrong ones. After `from a import` without a name,
   Tree-sitter takes the first word of the next line as the name. Methods below a broken `class` line
   can appear as functions.
