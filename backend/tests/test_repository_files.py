@@ -350,6 +350,45 @@ def test_long_path_is_rejected_before_it_is_complete() -> None:
         list(_split_records(endless, max_record_bytes=100))
 
 
+@pytest.mark.parametrize("read_size", [1, 64, 64 * 1024])
+def test_path_limit_does_not_depend_on_read_size(
+    read_size: int, repository: Repository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(repository_files, "READ_SIZE", read_size)
+    exact = repository.commit_files({b"a" * 100: b"x", b"b.py": b"x"})
+    longer = repository.commit_files({b"a" * 101: b"x", b"b.py": b"x"})
+
+    paths = [included(result).path for result in read(exact, max_file_bytes=100)]
+
+    assert paths == ["a" * 100, "b.py"]
+    with pytest.raises(RepositoryReadError, match="too long"):
+        list(read(longer, max_file_bytes=100))
+
+
+@pytest.mark.parametrize(("length", "accepted"), [(100, True), (101, False)])
+def test_every_read_boundary_gives_the_same_records(
+    length: int, accepted: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The path contains a tab, which also separates the path from Git's details.
+    details = b"100644 blob " + b"1" * 40 + b"       1\t"
+    records = [details + b"a.py", details + b"b\t".ljust(length, b"c"), details + b"d.py"]
+    output = tmp_path / "output"
+    output.write_bytes(b"".join(record + b"\0" for record in records))
+    expected = (records, False) if accepted else (records[:1], True)
+
+    for read_size in range(1, output.stat().st_size + 1):
+        monkeypatch.setattr(repository_files, "READ_SIZE", read_size)
+        received = []
+        rejected = False
+        with output.open("rb") as stream:
+            try:
+                for record in _split_records(stream, 100):
+                    received.append(record)
+            except RepositoryReadError:
+                rejected = True
+        assert (received, rejected) == expected, f"read size {read_size}"
+
+
 def test_missing_commit_gives_a_clear_error(repository: Repository) -> None:
     with pytest.raises(RepositoryReadError, match="could not list"):
         list(read(FetchedRepository(repository.path, SOME_COMMIT)))
