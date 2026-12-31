@@ -28,6 +28,7 @@ from app.parsers.report import (
 from app.parsers.report_reader import read_report
 from app.parsers.syntax_tree import create_parser
 from app.parsers.worker import answer
+from app.parsers.worker_report import read_name
 
 PYTHON = ParserLanguage.PYTHON
 PARSERS = {PYTHON: create_parser(PYTHON)}
@@ -181,6 +182,48 @@ def function(): pass
     ]
 
 
+@pytest.mark.parametrize(
+    ("decorator", "expected"),
+    [
+        (b"(staticmethod)", DefinitionKind.STATIC_METHOD),
+        (b"(classmethod)", DefinitionKind.CLASS_METHOD),
+        (b"(property)", DefinitionKind.PROPERTY_GETTER),
+        (b"(((staticmethod)))", DefinitionKind.STATIC_METHOD),
+        (b"(" * 5000 + b"staticmethod" + b")" * 5000, DefinitionKind.STATIC_METHOD),
+        (b"(  # comment\n    staticmethod  # comment\n    )", DefinitionKind.STATIC_METHOD),
+        (b"(builtins.staticmethod)", DefinitionKind.STATIC_METHOD),
+        (b"(builtins).staticmethod", DefinitionKind.STATIC_METHOD),
+        (b"((functools).cached_property)", DefinitionKind.PROPERTY_GETTER),
+        (b"(size.getter)", DefinitionKind.PROPERTY_GETTER),
+        (b"(size.setter)", DefinitionKind.PROPERTY_SETTER),
+        (b"((size.deleter))", DefinitionKind.PROPERTY_DELETER),
+        (b"(size).setter", DefinitionKind.PROPERTY_SETTER),
+        (b"((Base.size).setter)", DefinitionKind.PROPERTY_SETTER),
+        (b"((((Base).size)).setter)", DefinitionKind.PROPERTY_SETTER),
+        # The same expressions without parentheses do not make another kind either.
+        (b"(other.setter)", DefinitionKind.METHOD),
+        (b"(other).setter", DefinitionKind.METHOD),
+        (b"(setter)", DefinitionKind.METHOD),
+        (b"(property())", DefinitionKind.METHOD),
+        (b"(property)()", DefinitionKind.METHOD),
+        (b"(property,)", DefinitionKind.METHOD),
+        (b"(size.setter.other)", DefinitionKind.METHOD),
+        (b"()", DefinitionKind.METHOD),
+    ],
+    ids=lambda value: value[:40].decode() if isinstance(value, bytes) else None,
+)
+def test_parentheses_do_not_change_the_method_kind(
+    decorator: bytes, expected: DefinitionKind
+) -> None:
+    source = b"class A:\n    @" + decorator + b"\n    def size(self): pass\n"
+
+    report = analyze(source)
+
+    assert report.outcome is ParseOutcome.COMPLETE
+    assert report.definitions[1].kind is expected
+    assert [text(source, item) for item in report.definitions[1].decorators] == [b"@" + decorator]
+
+
 @pytest.mark.parametrize("line_break", [b"\n", b"\r\n"], ids=["lf", "crlf"])
 @pytest.mark.parametrize("start", [b"", b"\xef\xbb\xbf"], ids=["no bom", "bom"])
 def test_ranges_reproduce_the_source(line_break: bytes, start: bytes) -> None:
@@ -252,6 +295,56 @@ def test_docstrings(body: bytes, expected: bytes | None) -> None:
     for header in (b"def f():\n    ", b"class A:\n    "):
         source = header + body + b"\n"
         assert text(source, analyze(source).definitions[0].docstring) == expected
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ("('a')", "'a'"),
+        ("((('a')))", "'a'"),
+        ("(\n    # comment\n    'a'  # comment\n    )", "'a'"),
+        ("('ä' u'🙂')", "'ä' u'🙂'"),
+        ("(('a'\n     r'b'  # comment\n     'c'))", "'a'\n     r'b'  # comment\n     'c'"),
+        ('(\r\n    """a\r\n    b"""\r\n    )', '"""a\r\n    b"""'),
+        ("('a'); x = 1", "'a'"),
+        ("(b'a')", None),
+        ("(f'a')", None),
+        ("((f'{x}'))", None),
+        ("('a' f'b')", None),
+        ("(b'a' b'b')", None),
+        ("('a',)", None),
+        ("('a'),", None),
+        ("('a' + 'b')", None),
+        ("('a').strip()", None),
+        ("(x := 'a')", None),
+        ("()", None),
+        ("pass\n    ('a')", None),
+    ],
+)
+def test_docstrings_in_parentheses(body: str, expected: str | None) -> None:
+    for header in ("def f():\n    ", "class A:\n    "):
+        source = f"{header}{body}\n".encode()
+        (node,) = ast.parse(source).body
+        assert isinstance(node, ast.FunctionDef | ast.ClassDef)
+
+        report = analyze(source)
+        position = report.definitions[0].docstring
+
+        assert report.outcome is ParseOutcome.COMPLETE
+        assert text(source, position) == (None if expected is None else expected.encode())
+        assert (position is None) == (ast.get_docstring(node) is None)
+        if position is not None:
+            statement = node.body[0]
+            assert isinstance(statement, ast.Expr)
+            lines = (statement.value.lineno, statement.value.end_lineno)
+            assert (position.start_line, position.end_line) == lines
+
+
+def test_docstring_in_many_parentheses() -> None:
+    """Python itself allows fewer of them."""
+    source = b"def f():\n    " + b"(" * 5000 + b"'a'" + b")" * 5000 + b"\n"
+
+    assert text(source, analyze(source).definitions[0].docstring) == b"'a'"
 
 
 def test_imports() -> None:
@@ -459,6 +552,65 @@ def test_longest_names() -> None:
     report = analyze(f"def {outer}():\n    def f(): 0\n".encode())
     assert len(report.definitions[1].qualified_name) == MAX_NAME_CHARACTERS
     assert analyze(f"def {outer}():\n    def fg(): 0\n".encode()) == too_long
+
+
+@pytest.mark.parametrize(
+    "gap", [" " * 4000, "\t\f " * 2000, "\\\n" * 3000, "\\\r\n" * 3000, " " * 500_000]
+)  # fmt: skip
+def test_only_the_normalized_module_name_is_limited(gap: str) -> None:
+    too_long = ParseReport.failed(DiagnosticCode.NAME_TOO_LONG)
+    longest = "ä" * (MAX_NAME_CHARACTERS - 2)
+
+    for template in ("from {} import x\n", "import {}\n"):
+        for module, spaced in (
+            ("a.b", f"a{gap}.b"),
+            ("a.b.c", f"a.{gap}b{gap}.c"),
+            (f"a.{longest}", f"a{gap}.{longest}"),
+        ):
+            source = template.format(spaced).encode()
+            report = analyze(source)
+            (statement,) = ast.parse(source).body
+            assert isinstance(statement, ast.Import | ast.ImportFrom)
+            expected = (
+                statement.module
+                if isinstance(statement, ast.ImportFrom)
+                else statement.names[0].name
+            )
+            assert report.outcome is ParseOutcome.COMPLETE
+            assert [item.module for item in report.imports] == [expected] == [module]
+        assert analyze(template.format(f"a{gap}.{longest}x").encode()) == too_long
+
+
+def test_relative_module_name_with_much_space() -> None:
+    source = b"from .. a" + b" " * 5000 + b". b import (x, y as z)\n"
+
+    assert imports(source) == [("a.b", 2, "x", None), ("a.b", 2, "y", "z")]
+
+
+def test_long_module_name_is_read_only_a_few_times(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Otherwise a file of 1 MB could make both processes read 10,000 times most of it."""
+    source = b"from a" + b" " * 900_000 + b".b import " + b"x," * (MAX_SYMBOLS - 1) + b"x\n"
+    read = 0
+
+    def counted(source: bytes, span: tuple[int, int]) -> str | None:
+        nonlocal read
+        read += span[1] - span[0]
+        return read_name(source, span)
+
+    monkeypatch.setattr("app.parsers.symbols.read_name", counted)
+    monkeypatch.setattr("app.parsers.report_reader.read_name", counted)
+
+    assert len(analyze(source).imports) == MAX_SYMBOLS
+    assert read < 5 * len(source)
+
+
+def test_long_decorator_name_is_not_a_symbol_name() -> None:
+    source = b"class A:\n    @" + b"x" * 5000 + b"\n    def f(self): pass\n"
+
+    assert [item.kind for item in analyze(source).definitions] == [
+        DefinitionKind.CLASS,
+        DefinitionKind.METHOD,
+    ]
 
 
 def test_response_limit_in_the_parser_process(monkeypatch: pytest.MonkeyPatch) -> None:
