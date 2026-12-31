@@ -5,14 +5,14 @@ Replace outdated content here instead of appending a history.
 
 ## Current project state
 
-- **Milestone:** M1, repository ingestion (third issue)
-- **Issue:** [Issue 17, select a branch or commit](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/17)
-- **Branch:** `feat/commit-selection`
-- **Base commit on `main`:** `b3ceddd1aa28df3d30b43473b365a25acebccdc6`
+- **Milestone:** M1, repository ingestion (fourth issue)
+- **Issue:** [Issue 18, filter files and detect languages](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/18)
+- **Branch:** `feat/file-filtering`
+- **Base commit on `main`:** `c3696d1a3dd6a4e71cf46d89a120fdb07b472450`
 - **Latest commit and working tree:** run `git log -1` and `git status`
 - **Application code:** backend settings (`backend/app/config.py`), repository URL validation,
-  branch and commit selection and fetching (`backend/app/ingestion/`), and a frontend starting
-  page (`frontend/src/App.tsx`)
+  branch and commit selection, fetching, file filtering and language detection
+  (`backend/app/ingestion/`), and a frontend starting page (`frontend/src/App.tsx`)
 
 ## Completed work
 
@@ -20,15 +20,28 @@ Replace outdated content here instead of appending a history.
 - Created the M1 issues, 15 to 20, in the order they should be done.
 - Merged repository URL validation (issue 15).
 - Merged safe fetching into bare storage (issue 16).
-- Added branch and commit selection for issue 17.
+- Merged branch and commit selection (issue 17).
+- Added file filtering and language detection for issue 18.
 
 ## Modified files
 
-`backend/app/ingestion/repository_reference.py`, `backend/app/ingestion/repository_fetch.py`,
-their tests, `docs/PROGRESS.md` and `docs/HANDOFF.md`.
+`backend/app/ingestion/repository_files.py`, `file_filter.py`, `languages.py` and
+`repository_fetch.py` in the same folder, `backend/app/config.py`, `.env.example`, the backend
+tests, `docs/PROGRESS.md` and `docs/HANDOFF.md`.
 
 ## Implementation decisions
 
+- `read_files` yields one included or skipped file at a time, in the byte order of its path. A tiny
+  hostile repository can list billions of paths, so the whole list is never kept in memory. If a
+  limit is exceeded later, the caller must discard the files it already received.
+- Skip reasons are the stable codes in `SkipReason`. They will be stored, so never rename or reuse
+  one.
+- Repeated or unsorted paths reject the repository, because Git never creates such a list.
+- Reading files uses `CODERAG_FETCH_TIMEOUT_SECONDS` again as its own time limit. This includes the
+  time the caller spends on each file. One path may be as long as the file size limit.
+- Files with an unknown language are included and count towards the limits.
+- Secret files are skipped through `CODERAG_EXCLUDED_FILES`, a JSON list where the last matching
+  pattern decides.
 - `fetch_repository` returns the full commit SHA with the path. Forty hexadecimal characters always
   mean a commit. Shortened SHAs and tags are not supported.
 - An unknown branch or commit is recognized from Git's English error text. A test covers both, so
@@ -81,6 +94,14 @@ Run the [backend checks](../README.md#backend-checks) and
 
 ## Known limitations and open questions
 
+- The number of skipped files has no limit of its own; only the time limit stops a hostile list.
+  Decide on a limit before issue 20 stores skipped files.
+- A path that is not UTF-8 is recorded with `\xNN` text, so two different paths could look the same.
+- Files are classified by name. Source code inside `build`, `dist`, `target` or `vendor` is skipped,
+  `.h` is always C, and generated code with an ordinary name is included.
+- A secret inside an ordinary source file is not detected.
+- `django/django` is rejected by the 5,000-file limit (tested 2026-12-31). About 2,100 of its first
+  5,000 included files have an unknown language.
 - Each repository has one stored copy. Fetching another commit replaces it, so decide how to keep
   two commits before M8 compares them.
 - GitHub can serve a fork's commit through the original repository's URL, so a fetched SHA is not
@@ -95,15 +116,16 @@ Run the [backend checks](../README.md#backend-checks) and
 
 ## Decisions requiring owner approval
 
-- Review and merge of the issue 17 pull request.
+- Review and merge of the issue 18 pull request.
+- A limit for the number of skipped files.
 - The interface sketch in the original plan shows an Evaluation page, but the task list does
   not include one. It is not in the roadmap unless the owner adds it.
 
 ## Recommended next task
 
-After issue 17 is merged, start [issue 18](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/18), which filters files and
-detects languages. Read files from `FetchedRepository.path` through `commit_sha`, never through a
-branch name.
+After issue 18 is merged, start [issue 19](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/19), the PostgreSQL schema and
+migrations. Explain the database library and migration tool to the owner and get approval first.
+Docker Desktop is needed for local tests.
 
 ## Review requirements
 
