@@ -100,19 +100,20 @@ def repository_path(repository: RepositoryURL, data_dir: Path) -> Path:
 
 
 def fetch_repository(
-    repository: RepositoryURL, reference: RepositoryReference, settings: Settings
+    repository: RepositoryURL,
+    reference: RepositoryReference,
+    settings: Settings,
+    destination: Path,
 ) -> FetchedRepository:
-    """Fetch one commit into a bare repository and return its path and commit SHA.
+    """Fetch one commit into a new bare repository and return its path and commit SHA.
 
     A branch means its latest commit at this moment. The commit is stored as
-    ``FETCHED_REF``, without older history. A repository that was fetched before is replaced only
-    after the new fetch succeeds.
+    ``FETCHED_REF``, without older history. The destination must not exist yet.
 
     Raises:
         ReferenceNotFoundError: The branch or commit does not exist.
         RepositoryFetchError: The fetch failed or exceeded a limit. Partial files are removed.
     """
-    destination = repository_path(repository, settings.data_dir)
     commit_sha = _fetch(
         repository.url,
         reference,
@@ -186,10 +187,10 @@ def _fetch(
         if result.returncode != 0 or reference.commit not in {None, commit_sha}:
             raise ReferenceNotFoundError("The SHA does not belong to a commit.")
 
-        _replace_directory(bare, destination, work_dir / "previous.git")
+        bare.rename(destination)
         return commit_sha
     finally:
-        _remove_directory(work_dir)
+        remove_directory(work_dir)
 
 
 def _fetch_error(result: _CommandResult) -> RepositoryFetchError:
@@ -314,21 +315,11 @@ def _directory_size(directory: Path) -> int:
     return total
 
 
-def _replace_directory(new: Path, destination: Path, previous: Path) -> None:
-    """Move a finished repository into place, keeping the old one if the move fails."""
-    if not destination.exists():
-        new.rename(destination)
-        return
-    destination.rename(previous)
-    try:
-        new.rename(destination)
-    except OSError:
-        previous.rename(destination)
-        raise
+def remove_directory(directory: Path) -> None:
+    """Delete a folder, including the read-only files that Git creates.
 
-
-def _remove_directory(directory: Path) -> None:
-    """Delete a folder, including the read-only files that Git creates."""
+    Files that stay in use are logged and left behind, without an error.
+    """
 
     def make_writable_and_retry(function: Callable[..., Any], path: str, _: BaseException) -> None:
         # Windows refuses to delete read-only files. It can also hold a file for a moment after
