@@ -9,7 +9,8 @@ import secrets
 from collections.abc import Callable, Iterator
 
 import pytest
-from sqlalchemy import Engine, create_engine, make_url, text
+from database_helpers import CONNECT_ARGUMENTS, open_test_database
+from sqlalchemy import Engine, create_engine, text
 
 TEST_URL_VARIABLE = "CODERAG_TEST_DATABASE_URL"
 
@@ -33,18 +34,14 @@ def server_url() -> str:
 @pytest.fixture(scope="session")
 def new_database(server_url: str) -> Iterator[Callable[[], Engine]]:
     """Return a function that creates an empty database. All of them are dropped at the end."""
-    server = create_engine(
-        server_url, isolation_level="AUTOCOMMIT", connect_args={"connect_timeout": 5}
-    )
+    server = create_engine(server_url, isolation_level="AUTOCOMMIT", connect_args=CONNECT_ARGUMENTS)
     created: list[tuple[str, Engine]] = []
 
     def create() -> Engine:
         name = f"coderag_test_{secrets.token_hex(8)}"
         with server.connect() as connection:
             connection.execute(text(f'CREATE DATABASE "{name}"'))
-        engine = create_engine(
-            make_url(server_url).set(database=name), connect_args={"connect_timeout": 5}
-        )
+        engine = open_test_database(server_url, name)
         created.append((name, engine))
         return engine
 
