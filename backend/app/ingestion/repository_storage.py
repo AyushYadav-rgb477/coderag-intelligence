@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import tempfile
+import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
@@ -35,40 +36,52 @@ class RepositoryStorageError(Exception):
 
 @dataclass(frozen=True, slots=True)
 class _Pending:
-    """The content of the pending file. The URL is only there for people who read it."""
+    """The content of the pending file. It describes one attempt to replace the repository."""
 
+    operation_id: str
+    transaction_id: str
     url: str
     commit_sha: str
     had_previous: bool
 
 
 class RepositoryStorage:
-    """The folders of one repository."""
+    """The folders of one repository, as seen by one ingestion."""
 
     def __init__(self, repository: RepositoryURL, data_dir: Path) -> None:
         self.path = repository_path(repository, data_dir)
         self.previous = self.path.with_name(f"{self.path.stem}.previous.git")
         self.pending = self.path.with_name(f"{self.path.stem}.pending.json")
         self._url = repository.url
+        self._operation_id = uuid.uuid4().hex
         # Shorter, because Git adds more folders inside, and Windows limits paths to 260 characters.
         self._staging_prefix = f"{self.path.stem[:32]}-"
 
-    def recover(self, is_stored: Callable[[str], bool]) -> None:
+    def recover(self, was_committed: Callable[[str], bool | None]) -> None:
         """Clean up after an ingestion that was interrupted.
 
-        ``is_stored`` tells whether the database has a commit. The new repository is kept only if
-        the database has its commit, so the stored repository always has metadata.
+        ``was_committed`` tells whether the database transaction of that attempt was committed. The
+        commit SHA cannot answer this, because an earlier ingestion may have stored the same commit.
+
+        Raises:
+            RepositoryStorageError: The result is not known. Nothing was changed.
         """
         pending = self._read_pending()
         if pending is not None:
-            keep = is_stored(pending.commit_sha)
+            committed = was_committed(pending.transaction_id)
+            if committed is None:
+                raise RepositoryStorageError(
+                    "The result of an interrupted ingestion cannot be determined, so both copies "
+                    f"of the repository were kept. See the recovery steps for {self.pending.name} "
+                    "in the README."
+                )
             logger.warning(
-                "Settling an interrupted ingestion of %s: %s commit %s",
+                "%s an interrupted ingestion of %s at commit %s",
+                "Finishing" if committed else "Undoing",
                 self._url,
-                "keeping" if keep else "undoing",
                 pending.commit_sha,
             )
-            self._settle(pending, keep)
+            self._settle(pending, keep_new=committed)
         for leftover in self.path.parent.glob(f"{self._staging_prefix}*"):
             remove_directory(leftover)
 
@@ -81,9 +94,20 @@ class RepositoryStorage:
         finally:
             remove_directory(folder)
 
-    def replace(self, new: Path, commit_sha: str) -> None:
-        """Move a new repository into place and keep the old one until :meth:`finish`."""
-        pending = _Pending(self._url, commit_sha, had_previous=self.path.exists())
+    def replace(self, new: Path, commit_sha: str, transaction_id: str) -> None:
+        """Move a new repository into place and keep the old one until :meth:`finish`.
+
+        ``transaction_id`` names the open transaction whose result decides which one stays.
+        """
+        if self.pending.exists():
+            raise RepositoryStorageError("Another ingestion of this repository is not finished.")
+        pending = _Pending(
+            operation_id=self._operation_id,
+            transaction_id=transaction_id,
+            url=self._url,
+            commit_sha=commit_sha,
+            had_previous=self.path.exists(),
+        )
         try:
             self._write_pending(pending)
             if pending.had_previous:
@@ -100,13 +124,17 @@ class RepositoryStorage:
 
     def undo(self) -> None:
         """Bring the old repository back after the database confirmed that nothing was stored."""
-        if (pending := self._read_pending()) is not None:
-            self._settle(pending, keep_new=False)
+        self._settle_own(keep_new=False)
 
     def finish(self) -> None:
         """Delete the old repository after the database confirmed the commit."""
-        if (pending := self._read_pending()) is not None:
-            self._settle(pending, keep_new=True)
+        self._settle_own(keep_new=True)
+
+    def _settle_own(self, keep_new: bool) -> None:
+        """Settle the attempt of this object, and never one that another process started."""
+        pending = self._read_pending()
+        if pending is not None and pending.operation_id == self._operation_id:
+            self._settle(pending, keep_new)
 
     def _settle(self, pending: _Pending, keep_new: bool) -> None:
         """Finish or undo a replacement that stopped at any point. It can be repeated."""

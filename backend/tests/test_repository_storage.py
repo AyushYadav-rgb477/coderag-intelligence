@@ -13,6 +13,7 @@ from app.ingestion.repository_url import parse_repository_url
 
 OLD = "a" * 40
 NEW = "b" * 40
+TRANSACTION = "1/2/3"
 REPOSITORY = parse_repository_url("https://github.com/owner/name")
 
 
@@ -60,8 +61,8 @@ def crash_after(monkeypatch: pytest.MonkeyPatch, renames: int) -> None:
     monkeypatch.setattr(RepositoryStorage, "undo", lambda _: None)
 
 
-def test_first_repository_is_stored(storage: RepositoryStorage) -> None:
-    storage.replace(new_repository(storage), NEW)
+def test_first_repository_committed(storage: RepositoryStorage) -> None:
+    storage.replace(new_repository(storage), NEW, TRANSACTION)
     assert storage.pending.exists()
 
     storage.finish()
@@ -72,10 +73,16 @@ def test_first_repository_is_stored(storage: RepositoryStorage) -> None:
 def test_old_repository_is_kept_until_the_end(storage: RepositoryStorage) -> None:
     fill(storage.path, OLD)
 
-    storage.replace(new_repository(storage), NEW)
+    storage.replace(new_repository(storage), NEW, TRANSACTION)
     assert (storage.previous / "content").read_text("utf-8") == OLD
     pending = json.loads(storage.pending.read_text("utf-8"))
-    assert pending == {"url": REPOSITORY.url, "commit_sha": NEW, "had_previous": True}
+    assert len(pending.pop("operation_id")) == 32
+    assert pending == {
+        "transaction_id": TRANSACTION,
+        "url": REPOSITORY.url,
+        "commit_sha": NEW,
+        "had_previous": True,
+    }
 
     storage.finish()
     assert stored(storage) == NEW
@@ -85,7 +92,7 @@ def test_old_repository_is_kept_until_the_end(storage: RepositoryStorage) -> Non
 def test_replacement_is_undone(old: str | None, storage: RepositoryStorage) -> None:
     if old:
         fill(storage.path, old)
-    storage.replace(new_repository(storage), NEW)
+    storage.replace(new_repository(storage), NEW, TRANSACTION)
 
     storage.undo()
 
@@ -110,16 +117,16 @@ def test_failed_replacement_restores_the_old_repository(
 
     monkeypatch.setattr(Path, "rename", fail_once)
     with pytest.raises(RepositoryStorageError, match="moved into place"):
-        storage.replace(new, NEW)
+        storage.replace(new, NEW, TRANSACTION)
 
     remove_directory(new)
     assert stored(storage) == OLD
 
 
 # The number of finished moves when the process ends, and what must be stored after recovery if the
-# database does not have the new commit, and if it has.
+# transaction was rolled back, and if it was committed.
 @pytest.mark.parametrize(
-    ("had_previous", "renames", "without_commit", "with_commit"),
+    ("had_previous", "renames", "rolled_back", "committed_result"),
     [
         (True, 0, OLD, OLD),
         (True, 1, OLD, OLD),
@@ -128,13 +135,13 @@ def test_failed_replacement_restores_the_old_repository(
         (False, 1, None, NEW),
     ],
 )
-@pytest.mark.parametrize("is_stored", [False, True])
+@pytest.mark.parametrize("committed", [False, True])
 def test_recovery_after_a_crash(
     had_previous: bool,
     renames: int,
-    without_commit: str | None,
-    with_commit: str | None,
-    is_stored: bool,
+    rolled_back: str | None,
+    committed_result: str | None,
+    committed: bool,
     storage: RepositoryStorage,
 ) -> None:
     if had_previous:
@@ -145,24 +152,24 @@ def test_recovery_after_a_crash(
             crash_after(patch, renames)
             if renames < 1 + had_previous:
                 with pytest.raises(Interrupted):
-                    storage.replace(new, NEW)
+                    storage.replace(new, NEW, TRANSACTION)
             else:
-                storage.replace(new, NEW)
+                storage.replace(new, NEW, TRANSACTION)
         asked: list[str] = []
 
-        def answer(commit_sha: str) -> bool:
-            asked.append(commit_sha)
-            return is_stored
+        def answer(transaction_id: str) -> bool:
+            asked.append(transaction_id)
+            return committed
 
         storage.recover(answer)
-        assert asked == [NEW]
-    assert stored(storage) == (with_commit if is_stored else without_commit)
+        assert asked == [TRANSACTION]
+    assert stored(storage) == (committed_result if committed else rolled_back)
 
 
 @pytest.mark.parametrize("renames", [0, 1])
 def test_undo_can_be_interrupted_and_repeated(renames: int, storage: RepositoryStorage) -> None:
     fill(storage.path, OLD)
-    storage.replace(new_repository(storage), NEW)
+    storage.replace(new_repository(storage), NEW, TRANSACTION)
     with pytest.MonkeyPatch.context() as patch:
         undo = storage.undo
         crash_after(patch, renames)
@@ -178,7 +185,7 @@ def test_failed_cleanup_is_repeated_by_the_next_recovery(
     storage: RepositoryStorage, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fill(storage.path, OLD)
-    storage.replace(new_repository(storage), NEW)
+    storage.replace(new_repository(storage), NEW, TRANSACTION)
     with monkeypatch.context() as patch:
         patch.setattr(repository_storage, "remove_directory", lambda _: None)
         with pytest.raises(RepositoryStorageError, match="could not be cleaned up"):
@@ -204,6 +211,36 @@ def test_recovery_removes_only_its_own_leftovers(
 
         assert others_folder.exists()
     assert stored(storage) == OLD
+
+
+def test_unknown_result_changes_nothing(storage: RepositoryStorage) -> None:
+    fill(storage.path, OLD)
+    storage.replace(new_repository(storage), NEW, TRANSACTION)
+
+    with pytest.raises(RepositoryStorageError, match="cannot be determined"):
+        storage.recover(lambda _: None)
+
+    assert (storage.path / "content").read_text("utf-8") == NEW
+    assert (storage.previous / "content").read_text("utf-8") == OLD
+    assert storage.pending.exists()
+
+
+def test_another_attempt_is_never_settled_or_replaced(
+    storage: RepositoryStorage, tmp_path: Path
+) -> None:
+    fill(storage.path, OLD)
+    storage.replace(new_repository(storage), NEW, TRANSACTION)
+    other = RepositoryStorage(REPOSITORY, tmp_path)
+    before = storage.pending.read_bytes()
+
+    other.undo()
+    other.finish()
+    with pytest.raises(RepositoryStorageError, match="is not finished"):
+        other.replace(fill(storage.path.parent / "other.git", "other"), "c" * 40, "1/2/4")
+
+    assert storage.pending.read_bytes() == before
+    assert (storage.path / "content").read_text("utf-8") == NEW
+    assert (storage.previous / "content").read_text("utf-8") == OLD
 
 
 def test_damaged_pending_file_changes_nothing(storage: RepositoryStorage) -> None:

@@ -11,7 +11,7 @@ from typing import Any
 from psycopg.errors import LockNotAvailable
 from sqlalchemy import Connection, Engine, delete, func, insert, select, text
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
-from sqlalchemy.exc import OperationalError, SQLAlchemyError
+from sqlalchemy.exc import DataError, OperationalError, SQLAlchemyError
 
 from app.database.models import Commit, File, Repository
 from app.ingestion.file_filter import SkipReason
@@ -20,6 +20,10 @@ from app.ingestion.repository_files import IncludedFile, SkippedFile
 logger = logging.getLogger(__name__)
 
 BATCH_ROWS = 1000
+DATABASE_ID = """
+(SELECT system_identifier FROM pg_control_system())
+    || '/' || (SELECT oid FROM pg_database WHERE datname = current_database())
+"""
 
 
 class RepositoryBusyError(Exception):
@@ -92,17 +96,6 @@ def _lock_key(url: str) -> int:
     return int.from_bytes(hashlib.sha256(url.encode()).digest()[:8], signed=True)
 
 
-def is_commit_stored(connection: Connection, url: str, commit_sha: str) -> bool:
-    statement = (
-        select(Commit.id)
-        .join(Repository, Commit.repository_id == Repository.id)
-        .where(Repository.url == url, Commit.commit_sha == commit_sha)
-    )
-    stored = connection.execute(statement).first() is not None
-    connection.rollback()  # End the transaction that reading started.
-    return stored
-
-
 def store_files(
     connection: Connection,
     url: str,
@@ -143,17 +136,35 @@ def store_files(
 
 
 def current_transaction_id(connection: Connection) -> str:
-    """Return the ID of the open transaction, for :func:`was_committed`."""
-    transaction_id: str = connection.execute(text("SELECT pg_current_xact_id()::text")).scalar_one()
+    """Return a name for the open transaction, for :func:`was_committed`.
+
+    Transaction numbers are only unique within one PostgreSQL installation, so the name starts with
+    the installation and the database.
+    """
+    transaction_id: str = connection.execute(
+        text(f"SELECT {DATABASE_ID} || '/' || pg_current_xact_id()")
+    ).scalar_one()
     return transaction_id
 
 
 def was_committed(connection: Connection, transaction_id: str) -> bool | None:
-    """Return whether an earlier transaction was committed, or ``None`` if it is not known."""
-    status = connection.execute(
-        text("SELECT pg_xact_status(CAST(:id AS xid8))"), {"id": transaction_id}
-    ).scalar_one()
-    connection.rollback()  # End the transaction that reading started.
+    """Return whether one earlier transaction was committed, or ``None`` if it is not known.
+
+    It is not known if the transaction is still open, belongs to another database, or is so old that
+    PostgreSQL has forgotten it.
+    """
+    database_id, _, number = transaction_id.rpartition("/")
+    try:
+        if connection.execute(text(f"SELECT {DATABASE_ID}")).scalar_one() != database_id:
+            return None
+        status = connection.execute(
+            text("SELECT pg_xact_status(CAST(:number AS xid8))"), {"number": number}
+        ).scalar_one()
+    except DataError:
+        # PostgreSQL has not reached this number, for example after an old backup was restored.
+        return None
+    finally:
+        connection.rollback()  # End the transaction that reading started.
     return {"committed": True, "aborted": False}.get(status)
 
 

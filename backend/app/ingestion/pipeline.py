@@ -14,7 +14,6 @@ from app.database.ingestion import (
     FileSummary,
     RepositoryBusyError,
     current_transaction_id,
-    is_commit_stored,
     repository_lock,
     store_files,
     was_committed,
@@ -66,7 +65,7 @@ def ingest_repository(
     storage = RepositoryStorage(repository, settings.data_dir)
 
     with repository_lock(engine, repository.url) as connection:
-        storage.recover(lambda sha: is_commit_stored(connection, repository.url, sha))
+        storage.recover(lambda transaction_id: was_committed(connection, transaction_id))
         commit_sha, summary = _ingest(
             repository, parsed_reference, settings, engine, connection, storage
         )
@@ -97,7 +96,7 @@ def _ingest(
             )
         # This also proves that the connection, and with it the lock, still exists.
         transaction_id = current_transaction_id(connection)
-        storage.replace(fetched.path, fetched.commit_sha)
+        storage.replace(fetched.path, fetched.commit_sha, transaction_id)
         try:
             _commit(connection)
         except BaseException as error:
@@ -133,15 +132,11 @@ def _check_commit(
     try:
         with repository_lock(engine, repository.url, wait=True) as checking:
             stored = was_committed(checking, transaction_id)
-            if stored is not None:
-                # Another process may have settled the folders already, so start from their state.
-                def settle() -> None:
-                    storage.recover(lambda sha: is_commit_stored(checking, repository.url, sha))
-
-                if stored:
-                    _clean_up_stored(repository, settle)
-                else:
-                    settle()
+            # Another process may have settled this attempt already. These calls then do nothing.
+            if stored:
+                _clean_up_stored(repository, storage.finish)
+            elif stored is False:
+                storage.undo()
     except (SQLAlchemyError, RepositoryBusyError):
         logger.warning("The result of a commit could not be checked.", exc_info=True)
     if stored is None:

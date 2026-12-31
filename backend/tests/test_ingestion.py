@@ -21,7 +21,13 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from app.config import Settings
 from app.database import ingestion as database_ingestion
 from app.database.engine import create_database_engine
-from app.database.ingestion import RepositoryBusyError, repository_lock, store_files
+from app.database.ingestion import (
+    RepositoryBusyError,
+    current_transaction_id,
+    repository_lock,
+    store_files,
+    was_committed,
+)
 from app.database.models import Commit, File, Repository
 from app.ingestion import pipeline, repository_storage
 from app.ingestion.__main__ import FAILED, OUTCOME_UNKNOWN, main
@@ -327,6 +333,53 @@ def test_batch_row_limit(rows_in_batch: int, engine: Engine) -> None:
         store_files(connection, URL, "a" * 40, files, max_batch_bytes=BYTES_PER_MB)
 
     assert sizes == ([1000, 1] if rows_in_batch == 1001 else [rows_in_batch])
+
+
+def test_escaped_path_above_the_batch_limit_gets_its_own_batch(engine: Engine) -> None:
+    batches: list[list[str]] = []
+
+    def record(_: Any, __: Any, statement: str, values: Any, ___: Any, many: bool) -> None:
+        if statement.startswith("INSERT INTO files"):
+            batches.append([row["path"] for row in (values if many else [values])])
+
+    # The path has ten bytes, which the path limit allows. Its escaped text is four times longer.
+    escaped = (b"\xff" * 10).decode("utf-8", errors="backslashreplace")
+    assert len(escaped) == 40
+    paths = ["a", escaped, "b", "c"]
+    files = [
+        SkippedFile(path, f"{n:064x}", SkipReason.INVALID_PATH) for n, path in enumerate(paths)
+    ]
+    event.listen(engine, "before_cursor_execute", record)
+    with engine.connect() as connection:
+        store_files(connection, URL, "a" * 40, files, max_batch_bytes=10)
+        connection.commit()
+
+    assert batches == [["a"], [escaped], ["b", "c"]]
+    assert {row[2] for row in rows(engine)} == set(paths)
+
+
+def test_result_of_one_transaction_is_known(engine: Engine) -> None:
+    with engine.connect() as connection, engine.connect() as other:
+        committed = current_transaction_id(connection)
+        connection.commit()
+        rolled_back = current_transaction_id(connection)
+        connection.rollback()
+        still_open = current_transaction_id(connection)
+
+        assert was_committed(other, committed) is True
+        assert was_committed(other, rolled_back) is False
+        assert was_committed(other, still_open) is None
+
+
+def test_result_is_not_known_for_a_foreign_or_future_transaction(engine: Engine) -> None:
+    with engine.connect() as connection:
+        committed = current_transaction_id(connection)
+        connection.commit()
+        installation, database, number = committed.split("/")
+
+        for foreign in (f"1/{database}/{number}", f"{installation}/1/{number}"):
+            assert was_committed(connection, foreign) is None
+        assert was_committed(connection, f"{installation}/{database}/{int(number) + 10**9}") is None
 
 
 def test_failed_fetch_changes_nothing(
