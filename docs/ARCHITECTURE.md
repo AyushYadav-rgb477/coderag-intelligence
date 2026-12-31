@@ -1,7 +1,7 @@
 # Architecture
 
-The planned design of CodeRAG Intelligence. Only parts of `ingestion` and `database` exist so far,
-so most of this document describes what will be built. Update it in the same pull request as any change to the design.
+The planned design of CodeRAG Intelligence. Only `ingestion` and parts of `database` exist so
+far, so most of this document describes what will be built. Update it in the same pull request as any change to the design.
 
 - Reasons and alternatives for each major decision are in [decisions/](decisions/README.md).
 - Requirement IDs refer to [REQUIREMENTS.md](REQUIREMENTS.md).
@@ -134,6 +134,22 @@ flowchart TD
 
 If any step fails, the job records the error and the new version is not published.
 
+The first four steps exist and run from the command line. They work as one unit:
+
+```mermaid
+flowchart TD
+    lock[Lock the folders, then the database] --> recover[Settle an interrupted ingestion]
+    recover --> fetch[Fetch into a temporary folder]
+    fetch --> store[Store metadata in one open transaction]
+    store --> move[Move the new folder into place, keep the old one]
+    move --> commit{Commit}
+    commit -->|Stored| clean[Delete the old folder]
+    commit -->|Rolled back| undo[Bring the old folder back]
+    commit -->|Not known| keep[Keep both folders for recovery]
+```
+
+See [ADR 0010](decisions/0010-atomic-ingestion-and-recovery.md).
+
 ## Pipeline B: query processing
 
 ```mermaid
@@ -241,6 +257,7 @@ machine. With Ollama they stay on it.
 
 | Failure | Behavior |
 |---|---|
+| Database connection breaks during the commit | PostgreSQL is asked for the result on a new connection. If that fails too, both folders are kept and the next ingestion settles them |
 | Clone, parse or embedding job fails | The job shows the error, and any earlier index version stays available |
 | One file cannot be parsed | It is chunked as plain text and recorded |
 | Qdrant is unavailable | Questions fail with a clear error and do not silently use BM25 only |

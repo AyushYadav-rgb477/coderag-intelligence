@@ -1,7 +1,12 @@
 """Safe access to the databases that tests create."""
 
+from collections.abc import Callable
+from pathlib import Path
+
+from alembic.config import Config
 from sqlalchemy import URL, Engine, create_engine, func, make_url, select
 
+BACKEND = Path(__file__).resolve().parents[1]
 CONNECT_ARGUMENTS = {"connect_timeout": 5}
 
 
@@ -34,3 +39,10 @@ def open_test_database(server_url: str, name: str) -> Engine:
         engine.dispose()
         raise
     return engine
+
+
+def migrate(engine: Engine, action: Callable[..., object], *arguments: str) -> None:
+    config = Config(toml_file=BACKEND / "pyproject.toml")
+    with engine.begin() as connection:
+        config.attributes["connection"] = connection
+        action(config, *arguments)

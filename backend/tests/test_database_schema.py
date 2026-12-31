@@ -2,13 +2,12 @@
 
 import hashlib
 from collections.abc import Callable, Iterator
-from pathlib import Path
 from typing import Any
 
 import psycopg
 import pytest
 from alembic import command
-from alembic.config import Config
+from database_helpers import migrate
 from sqlalchemy import Connection, Engine, delete, func, insert, inspect, select, text
 from sqlalchemy.exc import IntegrityError
 
@@ -16,7 +15,6 @@ from app.database.models import Base, Commit, File, Repository
 from app.ingestion.file_filter import SkipReason
 from app.ingestion.repository_url import InvalidRepositoryURLError, parse_repository_url
 
-BACKEND = Path(__file__).resolve().parents[1]
 TABLES = {"repositories", "commits", "files"}
 URL = "https://github.com/owner/name"
 SHA = "a" * 40
@@ -35,13 +33,6 @@ SKIPPED: dict[str, Any] = {
     "path_hash": hashlib.sha256(b"image.png").digest(),
     "skip_reason": "binary",
 }
-
-
-def migrate(engine: Engine, action: Callable[..., object], *arguments: str) -> None:
-    config = Config(toml_file=BACKEND / "pyproject.toml")
-    with engine.begin() as connection:
-        config.attributes["connection"] = connection
-        action(config, *arguments)
 
 
 def schema(engine: Engine) -> set[tuple[str, ...]]:

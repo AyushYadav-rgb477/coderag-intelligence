@@ -3,7 +3,6 @@
 import logging
 import os
 import socket
-import subprocess
 import sys
 import threading
 import time
@@ -12,11 +11,13 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
+from git_helpers import commit_file, git
 
 from app.config import Settings
 from app.ingestion import repository_fetch
 from app.ingestion.repository_fetch import (
     FETCHED_REF,
+    FetchedRepository,
     ReferenceNotFoundError,
     RepositoryFetchError,
     RepositoryFetchTimeoutError,
@@ -32,27 +33,6 @@ from app.ingestion.repository_url import parse_repository_url
 
 MB = 1024 * 1024
 DEFAULT_BRANCH = parse_reference(None)
-
-
-def git(directory: Path, *arguments: str) -> str:
-    """Run Git for test setup, without the developer's own configuration."""
-    identity = ["-c", "user.name=Test", "-c", "user.email=test@example.com"]
-    result = subprocess.run(
-        ["git", *identity, *arguments],
-        cwd=directory,
-        env=git_environment(directory, "file"),
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    return result.stdout.strip()
-
-
-def commit_file(repository: Path, name: str, content: bytes) -> str:
-    (repository / name).write_bytes(content)
-    git(repository, "add", "--all")
-    git(repository, "commit", "--quiet", "--message", f"Add {name}")
-    return git(repository, "rev-parse", "HEAD")
 
 
 @pytest.fixture
@@ -171,47 +151,6 @@ def test_default_branch_is_fetched(source: Path, destination: Path) -> None:
     fetch_local(source, destination)
 
     assert git(destination, "rev-parse", FETCHED_REF) == default
-
-
-def test_second_fetch_replaces_the_first(source: Path, destination: Path) -> None:
-    fetch_local(source, destination)
-    latest = commit_file(source, "third.py", b"third = 3\n")
-
-    fetch_local(source, destination)
-
-    assert git(destination, "rev-parse", FETCHED_REF) == latest
-    assert stored_files(destination) == [destination]
-
-
-def test_failed_fetch_keeps_the_previous_repository(source: Path, destination: Path) -> None:
-    fetch_local(source, destination)
-    before = git(destination, "rev-parse", FETCHED_REF)
-
-    with pytest.raises(RepositoryFetchError):
-        fetch_local(source.with_name("missing"), destination)
-
-    assert git(destination, "rev-parse", FETCHED_REF) == before
-    assert stored_files(destination) == [destination]
-
-
-def test_failed_move_restores_the_previous_repository(
-    source: Path, destination: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    fetch_local(source, destination)
-    before = git(destination, "rev-parse", FETCHED_REF)
-    rename = Path.rename
-
-    def fail_for_new_repository(self: Path, target: Path) -> Path:
-        if self.name == "repository.git":
-            raise PermissionError("in use")
-        return rename(self, target)
-
-    monkeypatch.setattr(Path, "rename", fail_for_new_repository)
-    with pytest.raises(PermissionError):
-        fetch_local(source, destination)
-
-    assert git(destination, "rev-parse", FETCHED_REF) == before
-    assert stored_files(destination) == [destination]
 
 
 @pytest.mark.parametrize("kind", ["missing", "empty"])
@@ -412,16 +351,19 @@ def test_public_function_uses_the_validated_url_and_settings(
 
     monkeypatch.setattr(repository_fetch, "_fetch", record)
     repository = parse_repository_url("https://github.com/Owner/Aux.git")
-    settings = Settings(data_dir=tmp_path, fetch_timeout_seconds=7, max_repository_mb=3)
+    settings = Settings(fetch_timeout_seconds=7, max_repository_mb=3)
 
     reference = parse_reference("dev")
 
-    fetched = fetch_repository(repository, reference, settings)
+    fetched = fetch_repository(repository, reference, settings, tmp_path / "new.git")
 
-    path = fetched.path
-    assert fetched.commit_sha == "a" * 40
-    assert calls == [("https://github.com/owner/aux", reference, path, 7, 3 * MB)]
-    assert path == repository_path(repository, settings.data_dir)
+    assert fetched == FetchedRepository(tmp_path / "new.git", "a" * 40)
+    assert calls == [("https://github.com/owner/aux", reference, fetched.path, 7, 3 * MB)]
+
+
+def test_stored_name_works_on_windows(tmp_path: Path) -> None:
+    path = repository_path(parse_repository_url("https://github.com/Owner/Aux.git"), tmp_path)
+
     assert path.parent == tmp_path / "repositories"
     assert "aux" not in path.name
 

@@ -60,6 +60,7 @@ class Settings(BaseSettings):
     max_file_mb: PositiveInt = 1
     max_included_files: PositiveInt = 5000
     max_source_mb: PositiveInt = 50
+    max_skipped_files: PositiveInt = 50_000
     excluded_files: tuple[str, ...] = SENSITIVE_FILES
     database_host: str = "127.0.0.1"
     # Not 5432, which another local PostgreSQL often uses already.

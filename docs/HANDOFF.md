@@ -5,13 +5,13 @@ Replace outdated content here instead of appending a history.
 
 ## Current project state
 
-- **Milestone:** M1, repository ingestion (fifth issue)
-- **Issue:** [Issue 19, PostgreSQL schema and migrations](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/19)
-- **Branch:** `feat/postgresql-schema`
-- **Base commit on `main`:** `0dbafe15a5ca3788de9eb406b3b5a723c4a4771a`
+- **Milestone:** M1, repository ingestion (sixth and last issue)
+- **Issue:** [Issue 20, store ingestion metadata](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/20)
+- **Branch:** `feat/ingestion-metadata`
+- **Base commit on `main`:** `679009a658de71609f0491f5ca8d83b98cdbcfdc`
 - **Latest commit and working tree:** run `git log -1` and `git status`
 - **Application code:** backend settings (`backend/app/config.py`), repository URL validation,
-  branch and commit selection, fetching, file filtering and language detection
+  the complete ingestion with its command line
   (`backend/app/ingestion/`), database tables and migrations (`backend/app/database/`), and a
   frontend starting page (`frontend/src/App.tsx`)
 
@@ -23,21 +23,30 @@ Replace outdated content here instead of appending a history.
 - Merged safe fetching into bare storage (issue 16).
 - Merged branch and commit selection (issue 17).
 - Merged file filtering and language detection (issue 18).
-- Added the development database, the three ingestion tables and their migration for issue 19.
+- Merged the development database, the three ingestion tables and their migration (issue 19).
+- Connected the ingestion steps and stored their metadata for issue 20.
 
 ## Modified files
 
-`backend/app/database/`, `backend/app/config.py`, `backend/app/ingestion/repository_files.py`, the
-backend tests, `backend/pyproject.toml`, `backend/uv.lock`, `compose.yaml`, `.env.example`,
-`.github/workflows/ci.yml`, `README.md`, and in `docs/`: ADR 0009 with its index, `ARCHITECTURE.md`,
+In `backend/app/ingestion/`: `pipeline.py`, `repository_storage.py`, `file_lock.py` and `__main__.py` are new, and
+`repository_fetch.py` and `repository_files.py` changed. Also `backend/app/database/ingestion.py`,
+`backend/app/database/engine.py`, `backend/app/config.py`, the backend tests, `.env.example`,
+`README.md`, and in `docs/`: ADR 0010 with its index, `ARCHITECTURE.md`, `REQUIREMENTS.md`,
 `PROGRESS.md` and `HANDOFF.md`.
 
 ## Implementation decisions
 
+- The order of an ingestion, its lock and its recovery are in
+  [ADR 0010](decisions/0010-atomic-ingestion-and-recovery.md). Change folders only through
+  `RepositoryStorage`, and only while holding its `lock`. Take that file lock before
+  `repository_lock`, everywhere. Never delete a `.lock` file.
+- No new time limits were added. A database lock wait uses `CODERAG_DATABASE_CONNECT_TIMEOUT_SECONDS`,
+  and one statement uses `CODERAG_FETCH_TIMEOUT_SECONDS`. Storing files counts towards the reading
+  time limit, because `read_files` includes the time of its caller.
+- Names of temporary folders are short, because Windows limits paths to 260 characters.
 - The database design and its reasons are in [ADR 0009](decisions/0009-database-access-and-migrations.md).
 - `read_files` returns `path_sha256`, calculated from the original path bytes. The ingestion code
-  uses hexadecimal text for hashes, and the database stores 32 bytes, so issue 20 converts them with
-  `bytes.fromhex`.
+  uses hexadecimal text for hashes, and the database stores 32 bytes.
 - The URL constraint in the database has the same rules as `parse_repository_url`, and a test compares
   them. Change both together. Names with only dots are not valid.
 - The development database uses port 5433 and the test server 5434, because other projects on the
@@ -62,8 +71,7 @@ backend tests, `backend/pyproject.toml`, `backend/uv.lock`, `compose.yaml`, `.en
   a change in Git's wording is noticed.
 - Fetching runs the installed Git program with an isolated environment. Limits are checked every
   0.1 seconds, and Git is stopped together with its child processes.
-- A repository is fetched into a temporary folder and then moved into place. Its folder name is a
-  hash, because names such as `aux` do not work on Windows.
+- The folder name of a repository is a hash, because names such as `aux` do not work on Windows.
 - Repository URLs are checked against one allowed form, and the URL is rebuilt from its parts.
   Owner and repository names are stored in lowercase because GitHub ignores their letter case.
 - URL validation errors never repeat the input, because it may contain a token.
@@ -108,11 +116,16 @@ Run the [backend checks](../README.md#backend-checks) and
 
 ## Known limitations and open questions
 
-- The number of skipped files has no limit of its own; only the time limit stops a hostile list.
+- File IDs change when a commit is ingested again. Evaluate upserts before M2 refers to files.
+- Metadata of older commits stays in the database, but only the last ingested commit has its files on
+  the disk.
+- The data folder must be on a local disk, and must not be shared by two machines or two databases.
+- If the network to the database fails silently, the client can wait longer than the statement limit,
+  because PostgreSQL enforces that limit. This does not affect a local database.
+- On Windows, a very long `CODERAG_DATA_DIR` makes Git fail with "Filename too long".
 - A path that is not UTF-8 is recorded with `\xNN` text, so two paths can look the same. Their
   `path_hash` differs.
 - The development database user is a PostgreSQL superuser. M13 must use a limited user.
-- A connection attempt has a time limit, but a running query has none yet.
 - Files are classified by name. Source code inside `build`, `dist`, `target` or `vendor` is skipped,
   `.h` is always C, and generated code with an ordinary name is included.
 - A secret inside an ordinary source file is not detected.
@@ -122,8 +135,6 @@ Run the [backend checks](../README.md#backend-checks) and
   two commits before M8 compares them.
 - GitHub can serve a fork's commit through the original repository's URL, so a fetched SHA is not
   proof that the commit is on one of its branches.
-- If the application itself is killed during a fetch, a `fetch-*` folder stays in
-  `.data/repositories`. Nothing removes it yet.
 - A renamed repository can be stored twice, once under each name.
 - Groq's free-tier limits are unconfirmed. Its documentation pages gave conflicting numbers,
   so the owner needs to check the account's limits page before a model is chosen.
@@ -132,16 +143,14 @@ Run the [backend checks](../README.md#backend-checks) and
 
 ## Decisions requiring owner approval
 
-- Review and merge of the issue 19 pull request.
-- Before issue 20 stores files in PostgreSQL, limit the number of skipped files. The proposal is a
-  configurable limit of 50,000 that rejects the repository.
+- Review and merge of the issue 20 pull request, and then closing the M1 milestone.
 - The interface sketch in the original plan shows an Evaluation page, but the task list does
   not include one. It is not in the roadmap unless the owner adds it.
 
 ## Recommended next task
 
-After issue 19 is merged, start [issue 20](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/20), which connects the
-ingestion steps and stores the metadata in one transaction.
+After issue 20 is merged and the owner closes M1, plan M2, parsing and chunking, and create its issues
+from [ROADMAP.md](ROADMAP.md). Decide first whether file rows need stable IDs.
 
 ## Review requirements
 

@@ -9,7 +9,7 @@ import os
 import shutil
 import subprocess
 import threading
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator, Iterator, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from typing import IO
@@ -41,7 +41,7 @@ class RepositoryReadTimeoutError(RepositoryReadError):
 
 
 class SourceLimitError(RepositoryReadError):
-    """The repository has more included source than a limit allows."""
+    """The repository has more files or more source than a limit allows."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,18 +79,18 @@ class _Entry:
 
 def read_files(
     repository: FetchedRepository, settings: Settings
-) -> Iterator[IncludedFile | SkippedFile]:
+) -> Generator[IncludedFile | SkippedFile]:
     """Yield every file of the commit in the byte order of its path.
 
     Files are yielded one at a time, because a small hostile repository can list billions of
     paths. A limit can be exceeded after some files were yielded. Discard them in that case,
-    because the repository is rejected as a whole.
+    because the repository is rejected as a whole. Close the generator to stop Git early.
 
     The time limit is ``fetch_timeout_seconds``, counted again from the first file. It includes
     the time that the caller needs for each file.
 
     Raises:
-        SourceLimitError: The included files exceed the file count or total size limit.
+        SourceLimitError: The files exceed a limit for their number or total size.
         RepositoryReadTimeoutError: Reading took too long.
         RepositoryReadError: Git failed or returned an invalid file list.
     """
@@ -101,6 +101,7 @@ def read_files(
         max_file_bytes=settings.max_file_mb * BYTES_PER_MB,
         max_files=settings.max_included_files,
         max_source_bytes=settings.max_source_mb * BYTES_PER_MB,
+        max_skipped_files=settings.max_skipped_files,
     )
 
 
@@ -112,8 +113,10 @@ def _read_files(
     max_file_bytes: int,
     max_files: int,
     max_source_bytes: int,
-) -> Iterator[IncludedFile | SkippedFile]:
+    max_skipped_files: int,
+) -> Generator[IncludedFile | SkippedFile]:
     file_count = 0
+    skipped_count = 0
     source_bytes = 0
     with _GitReader(repository, timeout_seconds) as git:
         # One path may be as long as one file. This bounds the memory for an unfinished path.
@@ -129,6 +132,12 @@ def _read_files(
                 if source_bytes > max_source_bytes:
                     raise SourceLimitError(
                         "The repository's source files are larger than the total size limit."
+                    )
+            else:
+                skipped_count += 1
+                if skipped_count > max_skipped_files:
+                    raise SourceLimitError(
+                        f"The repository has more than {max_skipped_files} skipped files."
                     )
             yield result
 
