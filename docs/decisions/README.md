@@ -17,6 +17,7 @@ consequences.
 | [0010](0010-atomic-ingestion-and-recovery.md) | Atomic ingestion and recovery |
 | [0011](0011-stable-file-ids.md) | Stable file IDs |
 | [0012](0012-isolated-source-parser.md) | Isolated source parser |
+| [0013](0013-symbols-and-imports.md) | Symbols and imports of Python files |
 
 ## Process
 

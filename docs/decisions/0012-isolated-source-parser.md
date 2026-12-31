@@ -1,6 +1,7 @@
 # ADR 0012: Isolated source parser
 
-- **Status:** Accepted
+- **Status:** Accepted. The 64 KiB of point 6 and the causes of `failed` are superseded by
+  [ADR 0013](0013-symbols-and-imports.md)
 - **Date:** 2026-12-31
 
 ## Context

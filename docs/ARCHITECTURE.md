@@ -130,6 +130,9 @@ flowchart TD
   [ADR 0008](decisions/0008-deterministic-source-extraction.md).
 - **Parse:** a separate process parses one file at a time and is replaced if it crashes or takes too
   long. Syntax trees never leave it. See [ADR 0012](decisions/0012-isolated-source-parser.md).
+  It returns the positions of definitions, imports and module-level names. The application checks
+  them and reads the names from the original source. See
+  [ADR 0013](decisions/0013-symbols-and-imports.md).
 - **Chunk:** chunks follow code structure and stay within the embedding model's token limit.
   See [ADR 0007](decisions/0007-chunking-and-identity.md).
 - **Publish:** a version becomes searchable only after every index passes its checks.
@@ -264,6 +267,7 @@ machine. With Ollama they stay on it.
 | Clone, parse or embedding job fails | The job shows the error, and any earlier index version stays available |
 | One file cannot be parsed | It is chunked as plain text and recorded |
 | The parser crashes or takes too long | The file is reported as failed, and the next file gets a new parser process |
+| A file has too many symbols, too long names or a too large result | The whole file is reported as failed. Its symbols are never cut off silently |
 | Qdrant is unavailable | Questions fail with a clear error and do not silently use BM25 only |
 | LLM provider is unavailable or rate limited | A clear error is returned. Another provider is not used automatically |
 | Evidence is weak | The system abstains and shows what it found |

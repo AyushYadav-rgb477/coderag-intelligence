@@ -5,38 +5,46 @@ Replace outdated content here instead of appending a history.
 
 ## Current project state
 
-- **Milestone:** M2, parsing and chunking (second of six issues)
-- **Issue:** [Issue 28, Python parser](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/28)
-- **Branch:** `feat/python-parser`
-- **Base commit on `main`:** `082d2c142efd72bbadb1f4d171b42d2172555f08`
+- **Milestone:** M2, parsing and chunking (third issue)
+- **Issue:** [Issue 29, symbols and imports](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/29)
+- **Branch:** `feat/python-symbols`
+- **Base commit on `main`:** `a26431aefff5227e47408286d0fc57c38f4170cf`
 - **Latest commit and working tree:** run `git log -1` and `git status`
 - **Application code:** backend settings (`backend/app/config.py`), repository URL validation,
   the complete ingestion with its command line
   (`backend/app/ingestion/`), database tables and migrations (`backend/app/database/`), the isolated
-  Python parser (`backend/app/parsers/`), and a frontend starting page (`frontend/src/App.tsx`)
+  Python parser with symbol extraction (`backend/app/parsers/`), and a frontend starting page (`frontend/src/App.tsx`)
 
 ## Completed work
 
 - M0 and M1 are complete, and their milestones are closed. See [PROGRESS.md](PROGRESS.md).
-- Created the M2 issues, 27 to 32, in the order they should be done.
+- Created the M2 issues. The approved order is 27, 28, 29, 30, 31, 36, 32. Issue 35 is separate.
 - Kept file IDs stable when a commit is ingested again, for issue 27.
 - Added the isolated Python parser for issue 28. Nothing uses it yet; issue 32 connects it.
+- Added definitions, imports and module-level names to its report for issue 29.
 
 ## Modified files
 
-`backend/app/parsers/` (new), `backend/app/config.py`, `backend/pyproject.toml`, `backend/uv.lock`,
-`.env.example`, the tests `test_syntax_tree.py`, `test_parser_process.py`, `faulty_parser_worker.py`
-and `test_config.py`, and in `docs/`: ADR 0012, its index, `ARCHITECTURE.md`, `REQUIREMENTS.md`,
-`PROGRESS.md` and `HANDOFF.md`.
+In `backend/app/parsers/`: `symbols.py`, `worker_report.py` and `report_reader.py` (new), and changes
+in `report.py`, `syntax_tree.py`, `worker.py`, `parser_process.py` and `protocol.py`. The tests
+`test_symbols.py` and `test_report_reader.py` (new), `test_syntax_tree.py`, `test_parser_process.py`
+and `faulty_parser_worker.py`. In `docs/`: ADR 0013, the status of ADR 0012, their index,
+`ARCHITECTURE.md`, `REQUIREMENTS.md`, `PROGRESS.md` and `HANDOFF.md`.
 
 ## Implementation decisions
 
 - Parse only through `ParserProcess`, as a context manager. Never import `syntax_tree.py` in the
   application, because a crash in the native code would end it. Only tests do that. See
   [ADR 0012](decisions/0012-isolated-source-parser.md).
-- Extract symbols and chunks inside the parser process, in `answer` of `worker.py`, before the tree is
-  released. Then extend `ParseReport` and its validation, and review `MAX_RESPONSE_BYTES`, which is
-  only large enough for diagnostics.
+- Anything that needs the syntax tree happens in the parser process, called from `answer` in
+  `worker.py`. It sends a `WorkerReport` with positions only. `read_report` in `report_reader.py`
+  checks it against the source and creates the `ParseReport` that callers see. To add a field, change
+  all three. See [ADR 0013](decisions/0013-symbols-and-imports.md).
+- The checks of a report prove that it fits the file, not that it is right. Compare changes of the
+  extraction with Python's `ast`, as the tests do.
+- `symbols.py` must not use recursion, `node.children` or `node.parent`. The first two fail or need
+  much memory with hostile files, and the last one is slow.
+- A file above a symbol limit fails as a whole. Never return only a part of its symbols.
 - Tree-sitter can set `has_error` without showing an error node, because it hides some tokens.
   Decide with `ParseReport.outcome`, not by searching for error nodes.
 - Diagnostic codes are stable, like skip reasons. Never put source text into diagnostics or logs.
@@ -130,6 +138,9 @@ Run the [backend checks](../README.md#backend-checks) and
 - The parser process is no security sandbox. It has the rights of the user.
 - The Python grammar does not know the newest syntax, such as `lazy import`, and an unclosed bracket
   can hide the definition after it.
+- The accuracy of symbols in files with syntax errors was not measured. Wrong names are possible, for
+  example after an unfinished import. ADR 0013 lists the known cases.
+- Kinds of methods come from the names of decorators, so custom decorators are not recognized.
 - Metadata of older commits stays in the database, but only the last ingested commit has its files on
   the disk.
 - The data folder must be on a local disk, and must not be shared by two machines or two databases.
@@ -156,7 +167,7 @@ Run the [backend checks](../README.md#backend-checks) and
 
 ## Decisions requiring owner approval
 
-- Review and merge of the issue 28 pull request.
+- Review and merge of the issue 29 pull request.
 - Issue 36: the memory limit of the parser process, and whether it is also replaced regularly. ADR 0012
   has the measurements and options.
 - Issue 32: the parsing time for a whole repository, and when to stop after repeated parser failures.
@@ -168,8 +179,9 @@ Run the [backend checks](../README.md#backend-checks) and
 
 ## Recommended next task
 
-After issue 28 is merged, present a plan for
-[issue 29](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/29), symbols and imports.
+After issue 29 is merged, present a plan for
+[issue 30](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/30), chunks. The owner wants
+to discuss the design of source spans before the implementation.
 
 ## Review requirements
 
