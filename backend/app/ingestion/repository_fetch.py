@@ -145,7 +145,7 @@ def _fetch(
     work_dir = Path(tempfile.mkdtemp(prefix="fetch-", dir=destination.parent))
     try:
         bare = work_dir / "repository.git"
-        environment = _git_environment(work_dir, protocol)
+        environment = git_environment(work_dir, protocol)
         deadline = time.monotonic() + timeout_seconds
 
         def run(*arguments: str) -> _CommandResult:
@@ -220,7 +220,7 @@ def _config_options() -> list[str]:
     return [part for name, value in options.items() for part in ("-c", f"{name}={value}")]
 
 
-def _git_environment(home: Path, protocol: str) -> dict[str, str]:
+def git_environment(home: Path, protocol: str) -> dict[str, str]:
     environment = {
         name: value for name in INHERITED_VARIABLES if (value := os.environ.get(name)) is not None
     }
@@ -280,14 +280,14 @@ def _run_limited(
                     raise RepositoryTooLargeError("The repository is larger than the size limit.")
         finally:
             if process.poll() is None:
-                _stop_process_tree(process)
+                stop_process_tree(process)
 
     with error_file.open("rb") as errors:
         error = errors.read(MAX_LOGGED_ERROR_BYTES).decode("utf-8", errors="replace")
     return _CommandResult(process.returncode, output_file.read_text(encoding="utf-8"), error)
 
 
-def _stop_process_tree(process: subprocess.Popen[bytes]) -> None:
+def stop_process_tree(process: subprocess.Popen[bytes]) -> None:
     """Stop a process and its children. Git uses child processes to download data."""
     if sys.platform == "win32":
         taskkill = Path(os.environ["SYSTEMROOT"]) / "System32" / "taskkill.exe"
