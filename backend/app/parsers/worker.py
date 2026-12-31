@@ -11,9 +11,11 @@ from collections.abc import Mapping
 
 from tree_sitter import Parser
 
-from app.parsers.protocol import READY, read_message, write_message
-from app.parsers.report import ParserLanguage
-from app.parsers.syntax_tree import build_report, create_parser
+from app.parsers.protocol import MAX_RESPONSE_BYTES, READY, read_message, write_message
+from app.parsers.report import Diagnostic, DiagnosticCode, ParseOutcome, ParserLanguage
+from app.parsers.symbols import SymbolFinder, TooManySymbolsError
+from app.parsers.syntax_tree import create_parser, find_problems
+from app.parsers.worker_report import NameTooLongError, WorkerReport
 
 
 def main() -> None:
@@ -44,12 +46,44 @@ def answer(parsers: Mapping[ParserLanguage, Parser], request: bytes) -> bytes:
     """Parse one file and return its report as JSON.
 
     The syntax tree is released here, before the response is sent. Its memory is then free for the
-    next file, and a crash while releasing it counts for the file that caused it. Symbols and
-    chunks must be extracted here too, because the tree cannot leave this process.
+    next file, and a crash while releasing it counts for the file that caused it. Everything that
+    needs the tree must happen here, because it cannot leave this process.
     """
     language, _, source = request.partition(b"\n")
     tree = parsers[ParserLanguage(language.decode())].parse(source)
-    return build_report(tree).model_dump_json().encode()
+    problems = find_problems(tree)
+    symbols = SymbolFinder(tree, source)
+    try:
+        symbols.run()
+    except TooManySymbolsError:
+        return _failed(DiagnosticCode.TOO_MANY_SYMBOLS)
+    except NameTooLongError:
+        return _failed(DiagnosticCode.NAME_TOO_LONG)
+    report = WorkerReport(
+        outcome=problems.outcome,
+        diagnostics=problems.diagnostics,
+        diagnostic_count=problems.diagnostic_count,
+        definitions=tuple(symbols.definitions),
+        imports=tuple(symbols.imports),
+        module_names=tuple(symbols.module_names),
+    )
+    response = report.model_dump_json().encode()
+    if len(response) > MAX_RESPONSE_BYTES:
+        return _failed(DiagnosticCode.RESPONSE_TOO_LARGE)
+    return response
+
+
+def _failed(code: DiagnosticCode) -> bytes:
+    """Return the report of a file that exceeds a limit. It has no symbols, not only some."""
+    report = WorkerReport(
+        outcome=ParseOutcome.FAILED,
+        diagnostics=(Diagnostic(code=code, range=None),),
+        diagnostic_count=1,
+        definitions=(),
+        imports=(),
+        module_names=(),
+    )
+    return report.model_dump_json().encode()
 
 
 if __name__ == "__main__":

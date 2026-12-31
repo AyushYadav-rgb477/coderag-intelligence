@@ -1,5 +1,7 @@
 """What callers see of a parsed file: the parser interface and its plain-data report.
 
+Limits and the names of codes are here too. ``worker_report`` holds what the parser process sends.
+
 The syntax tree is not part of the report, because it exists only inside the parser process. The
 models reject reports that contradict themselves, because that process handles untrusted input.
 """
@@ -12,6 +14,12 @@ from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveInt, 
 # A hostile file can have many thousands of problems. Only the first ones are kept.
 MAX_DIAGNOSTICS = 100
 
+# Every definition, decorator, imported name and module-level name of a file counts as one symbol.
+MAX_SYMBOLS = 10_000
+
+# For qualified names, and for the names of modules, imports and module-level symbols.
+MAX_NAME_CHARACTERS = 1000
+
 
 class ParserLanguage(StrEnum):
     """Languages that can be parsed. The values are those of ``detect_language``."""
@@ -22,7 +30,7 @@ class ParserLanguage(StrEnum):
 class ParseOutcome(StrEnum):
     COMPLETE = "complete"  # The whole file follows the grammar.
     PARTIAL = "partial"  # There is a syntax tree, but parts of it are errors.
-    FAILED = "failed"  # There is no syntax tree.
+    FAILED = "failed"  # There is no result, because parsing failed or a limit was exceeded.
 
 
 class DiagnosticCode(StrEnum):
@@ -33,19 +41,34 @@ class DiagnosticCode(StrEnum):
     TIMEOUT = "timeout"
     PARSER_CRASHED = "parser_crashed"
     INVALID_RESPONSE = "invalid_response"
+    TOO_MANY_SYMBOLS = "too_many_symbols"
+    NAME_TOO_LONG = "name_too_long"
+    RESPONSE_TOO_LARGE = "response_too_large"
 
 
-# These concern the whole file. Its parser did not finish, so there is no position to report.
-FILE_LEVEL_CODES = frozenset(
-    {DiagnosticCode.TIMEOUT, DiagnosticCode.PARSER_CRASHED, DiagnosticCode.INVALID_RESPONSE}
+# The file exceeds a limit. Returning only a part of its symbols would hide that.
+LIMIT_CODES = frozenset(
+    {
+        DiagnosticCode.TOO_MANY_SYMBOLS,
+        DiagnosticCode.NAME_TOO_LONG,
+        DiagnosticCode.RESPONSE_TOO_LARGE,
+    }
 )
 
 
-class _Model(BaseModel):
+# These concern the whole file, so there is no position to report.
+FILE_LEVEL_CODES = LIMIT_CODES | {
+    DiagnosticCode.TIMEOUT,
+    DiagnosticCode.PARSER_CRASHED,
+    DiagnosticCode.INVALID_RESPONSE,
+}
+
+
+class Model(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
 
 
-class SourceRange(_Model):
+class SourceRange(Model):
     """A part of the original source bytes.
 
     ``end_byte`` is the first byte after the range. Lines start at 1 and end with ``\\n``.
@@ -66,7 +89,7 @@ class SourceRange(_Model):
         return self
 
 
-class Diagnostic(_Model):
+class Diagnostic(Model):
     """One problem. It never contains source text, which could hold a secret."""
 
     code: DiagnosticCode
@@ -85,8 +108,84 @@ class Diagnostic(_Model):
         return self
 
 
-class ParseReport(_Model):
-    """The result of parsing one file.
+class DefinitionKind(StrEnum):
+    """The kind of a definition, from the source alone.
+
+    Method kinds need a class directly around them. They come from the names of the decorators, so a
+    decorator with another name is not recognized, even if it has the same effect.
+    """
+
+    FUNCTION = "function"
+    CLASS = "class"
+    METHOD = "method"
+    CLASS_METHOD = "class_method"
+    STATIC_METHOD = "static_method"
+    PROPERTY_GETTER = "property_getter"
+    PROPERTY_SETTER = "property_setter"
+    PROPERTY_DELETER = "property_deleter"
+
+
+class ModuleNameKind(StrEnum):
+    ASSIGNMENT = "assignment"  # X = 1 or X: int = 1
+    ANNOTATION = "annotation"  # X: int, which gives no value
+    TYPE_ALIAS = "type_alias"  # type X = int
+
+
+class Definition(Model):
+    """A function, method or class.
+
+    ``parent`` is the position of the surrounding definition in ``ParseReport.definitions``.
+    ``range`` starts with the first decorator and ends with the last line of the body, including
+    comments that are indented like the body. ``signature`` goes from ``async``, ``def`` or
+    ``class`` to the colon.
+    """
+
+    kind: DefinitionKind
+    is_async: bool
+    name: str
+    qualified_name: str
+    occurrence: PositiveInt
+    parent: NonNegativeInt | None
+    range: SourceRange
+    signature: SourceRange
+    docstring: SourceRange | None
+    decorators: tuple[SourceRange, ...]
+
+
+class ImportedName(Model):
+    """One imported name. An import statement with several names gives several of these.
+
+    - ``import a.b as c``: module ``a.b``, alias ``c``, no name
+    - ``from a import b``: module ``a``, name ``b``
+    - ``from .. import b``: level 2, name ``b``, no module
+    - ``from .a import *``: level 1, module ``a``, name ``*``
+
+    ``range`` is the whole statement, and ``parent`` is the definition that contains it.
+    """
+
+    module: str | None
+    level: NonNegativeInt
+    name: str | None
+    alias: str | None
+    parent: NonNegativeInt | None
+    range: SourceRange
+
+
+class ModuleName(Model):
+    """A name that a statement outside all functions and classes gives a value or a type.
+
+    ``conditional`` means that the statement is inside another one, such as ``if`` or ``try``.
+    ``range`` is the whole statement.
+    """
+
+    name: str
+    kind: ModuleNameKind
+    conditional: bool
+    range: SourceRange
+
+
+class ProblemReport(Model):
+    """The outcome of a file and its problems.
 
     ``diagnostics`` holds the first ``MAX_DIAGNOSTICS`` problems in source order, and
     ``diagnostic_count`` is the number of all of them.
@@ -95,15 +194,6 @@ class ParseReport(_Model):
     outcome: ParseOutcome
     diagnostics: tuple[Diagnostic, ...] = Field(max_length=MAX_DIAGNOSTICS)
     diagnostic_count: NonNegativeInt
-
-    @classmethod
-    def failed(cls, code: DiagnosticCode) -> Self:
-        """Return the report of a file without a syntax tree."""
-        return cls(
-            outcome=ParseOutcome.FAILED,
-            diagnostics=(Diagnostic(code=code, range=None),),
-            diagnostic_count=1,
-        )
 
     @model_validator(mode="after")
     def check_consistency(self) -> Self:
@@ -118,6 +208,26 @@ class ParseReport(_Model):
         elif any(file_level):
             raise ValueError("Only failed files have a diagnostic for the whole file.")
         return self
+
+
+class ParseReport(ProblemReport):
+    """The result of parsing one file. Symbols are in source order.
+
+    A partial file has the symbols of its usable parts. A failed file has none.
+    """
+
+    definitions: tuple[Definition, ...] = ()
+    imports: tuple[ImportedName, ...] = ()
+    module_names: tuple[ModuleName, ...] = ()
+
+    @classmethod
+    def failed(cls, code: DiagnosticCode) -> Self:
+        """Return the report of a file without a result."""
+        return cls(
+            outcome=ParseOutcome.FAILED,
+            diagnostics=(Diagnostic(code=code, range=None),),
+            diagnostic_count=1,
+        )
 
 
 class SourceParser(Protocol):

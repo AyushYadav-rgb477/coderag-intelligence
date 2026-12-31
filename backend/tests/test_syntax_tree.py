@@ -8,25 +8,24 @@ import tree_sitter
 import tree_sitter_python
 from tree_sitter import Language, Node, Tree
 
-from app.parsers.parser_process import read_report
-from app.parsers.protocol import MAX_RESPONSE_BYTES
 from app.parsers.report import (
     MAX_DIAGNOSTICS,
-    Diagnostic,
     DiagnosticCode,
     ParseOutcome,
-    ParseReport,
     ParserLanguage,
-    SourceRange,
+    ProblemReport,
 )
-from app.parsers.syntax_tree import GRAMMARS, build_report, create_parser
+from app.parsers.report_reader import read_report
+from app.parsers.syntax_tree import GRAMMARS, create_parser, find_problems
+from app.parsers.worker import answer
 
+PYTHON = ParserLanguage.PYTHON
 SYNTAX_ERROR = DiagnosticCode.SYNTAX_ERROR
 MISSING_TOKEN = DiagnosticCode.MISSING_TOKEN
 
 
 def parse(source: bytes) -> Tree:
-    return create_parser(ParserLanguage.PYTHON).parse(source)
+    return create_parser(PYTHON).parse(source)
 
 
 def nodes(tree: Tree) -> Iterator[Node]:
@@ -50,7 +49,7 @@ def definitions(source: bytes) -> list[bytes]:
 def problems(source: bytes) -> list[tuple[DiagnosticCode, bytes, int, int]]:
     """The code, the exact source, the first line and the last line of every diagnostic."""
     result = []
-    for diagnostic in build_report(parse(source)).diagnostics:
+    for diagnostic in find_problems(parse(source)).diagnostics:
         position = diagnostic.range
         assert position is not None
         text = source[position.start_byte : position.end_byte]
@@ -84,7 +83,7 @@ def test_grammar_version_is_supported() -> None:
 def test_valid_files_are_complete(source: bytes) -> None:
     tree = parse(source)
 
-    assert build_report(tree) == ParseReport(
+    assert find_problems(tree) == ProblemReport(
         outcome=ParseOutcome.COMPLETE, diagnostics=(), diagnostic_count=0
     )
     assert not tree.root_node.has_error
@@ -94,7 +93,7 @@ def test_missing_token_has_an_empty_range_where_it_is_expected() -> None:
     source = b"x = 1\ndef f(:\n    pass\n"
 
     assert problems(source) == [(MISSING_TOKEN, b"", 2, 2)]
-    position = build_report(parse(source)).diagnostics[0].range
+    position = find_problems(parse(source)).diagnostics[0].range
     assert position is not None
     assert position.start_byte == position.end_byte == source.index(b":")
 
@@ -129,14 +128,16 @@ def test_lines_of_random_code_match_its_line_breaks() -> None:
              b"=", b"1", b"0x", b"\\\n", b"\xff", b"\0", b"\xc3\xa4", b"#", b"if ",
              b"\xef\xbb\xbf", b","]  # fmt: skip
     choice = random.Random(28)  # noqa: S311 - reproducible test data
+    parser = create_parser(PYTHON)
     partial = 0
     for _ in range(3000):
         source = b"".join(choice.choices(parts, k=choice.randrange(1, 25)))
-        tree = parse(source)
-        report = build_report(tree)
+        tree = parser.parse(source)
+        report = find_problems(tree)
         assert (report.outcome is ParseOutcome.PARTIAL) == tree.root_node.has_error, source
         partial += tree.root_node.has_error
-        assert read_report(report.model_dump_json().encode(), source) == report, source
+        accepted = read_report(answer({PYTHON: parser}, b"python\n" + source), source)
+        assert accepted.diagnostics == report.diagnostics, source
         for diagnostic in report.diagnostics:
             position = diagnostic.range
             assert position is not None
@@ -157,7 +158,7 @@ def test_code_around_an_error_stays_available() -> None:
         b"def \xff(): pass",
     ):
         source = b"\n\n".join((before, broken, after)) + b"\n"
-        assert build_report(parse(source)).outcome is ParseOutcome.PARTIAL
+        assert find_problems(parse(source)).outcome is ParseOutcome.PARTIAL
         found = definitions(source)
         assert before in found, broken
         assert after in found, broken
@@ -167,7 +168,7 @@ def test_error_can_hide_the_code_after_it() -> None:
     """A known limitation of Tree-sitter's recovery. The code before the error stays available."""
     source = b"def before(): pass\n\nx = (1,\n\ndef after(): pass\n"
 
-    assert build_report(parse(source)).outcome is ParseOutcome.PARTIAL
+    assert find_problems(parse(source)).outcome is ParseOutcome.PARTIAL
     assert definitions(source) == [b"def before(): pass"]
 
 
@@ -176,7 +177,7 @@ def test_code_between_merge_conflict_markers_stays_available() -> None:
     theirs = b"def g():\n    return 2"
     source = b"<<<<<<< ours\n%b\n=======\n%b\n>>>>>>> theirs\n" % (ours, theirs)
 
-    assert build_report(parse(source)).outcome is ParseOutcome.PARTIAL
+    assert find_problems(parse(source)).outcome is ParseOutcome.PARTIAL
     assert definitions(source) == [ours, theirs]
 
 
@@ -184,16 +185,16 @@ def test_report_does_not_change_the_tree() -> None:
     tree = parse(b"def a(): pass\nx = )\ndef b(): pass\n")
     before = str(tree.root_node)
 
-    build_report(tree)
+    find_problems(tree)
 
     assert str(tree.root_node) == before
 
 
 def test_invalid_utf8_is_an_error_only_outside_strings_and_comments() -> None:
-    assert build_report(parse(b"# \xff\nx = '\xe9'\n")).outcome is ParseOutcome.COMPLETE
+    assert find_problems(parse(b"# \xff\nx = '\xe9'\n")).outcome is ParseOutcome.COMPLETE
 
     source = b"def \xe9(): pass\ndef g(): pass\n"
-    assert build_report(parse(source)).outcome is ParseOutcome.PARTIAL
+    assert find_problems(parse(source)).outcome is ParseOutcome.PARTIAL
     assert definitions(source) == [b"def g(): pass"]
 
 
@@ -202,7 +203,7 @@ def test_nesting_deeper_than_the_recursion_limit(closed: bool) -> None:
     depth = 20_000
     source = b"x = " + b"[" * depth + b"]" * depth * closed
 
-    report = build_report(parse(source))
+    report = find_problems(parse(source))
 
     assert report.outcome is (ParseOutcome.COMPLETE if closed else ParseOutcome.PARTIAL)
 
@@ -219,23 +220,9 @@ def test_only_the_first_diagnostics_are_kept(extra: int) -> None:
     line = b"y = ) 2\n"
     count = MAX_DIAGNOSTICS + extra
 
-    report = build_report(parse(line * count))
+    report = find_problems(parse(line * count))
 
     assert report.diagnostic_count == count
     assert len(report.diagnostics) == min(count, MAX_DIAGNOSTICS)
     lines = [item.range.start_line for item in report.diagnostics if item.range]
     assert lines == list(range(1, len(lines) + 1))
-
-
-def test_largest_report_fits_into_a_response() -> None:
-    largest = 2**32 - 1  # Tree-sitter counts bytes and lines with 32 bits.
-    position = SourceRange(
-        start_byte=largest, end_byte=largest, start_line=largest, end_line=largest
-    )
-    report = ParseReport(
-        outcome=ParseOutcome.PARTIAL,
-        diagnostics=(Diagnostic(code=MISSING_TOKEN, range=position),) * MAX_DIAGNOSTICS,
-        diagnostic_count=largest,
-    )
-
-    assert len(report.model_dump_json()) < MAX_RESPONSE_BYTES
