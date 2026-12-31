@@ -200,7 +200,7 @@ class SymbolFinder:
 
     def _method_kind(self, decorator: Node, name: str) -> DefinitionKind | None:
         """Return what a decorator makes of a method, or None if its name is not known."""
-        expression = next((child for _, child in _children(decorator) if child.is_named), None)
+        expression = _without_parentheses(_only_expression(decorator))
         if expression is None:
             return None
         last = self._last_name(expression)
@@ -212,7 +212,7 @@ class SymbolFinder:
             return DefinitionKind.PROPERTY_GETTER
         if last in ACCESSORS and expression.type == "attribute":
             # Only "@size.setter" above "def size" belongs to a property.
-            owner = expression.child_by_field_name("object")
+            owner = _without_parentheses(expression.child_by_field_name("object"))
             if owner is not None and self._last_name(owner) == name:
                 return ACCESSORS[last]
         return None
@@ -329,6 +329,24 @@ def _children(node: Node) -> Iterator[tuple[str | None, Node]]:
         found = cursor.goto_next_sibling()
 
 
+def _only_expression(node: Node) -> Node | None:
+    """Return the only named child that is not a comment, or None if there is not exactly one."""
+    found: Node | None = None
+    for _, child in _children(node):
+        if child.is_named and child.type != "comment":
+            if found is not None:
+                return None
+            found = child
+    return found
+
+
+def _without_parentheses(node: Node | None) -> Node | None:
+    """Return ``a`` for ``((a))``. Other nodes are returned unchanged."""
+    while node is not None and node.type == "parenthesized_expression":
+        node = _only_expression(node)
+    return node
+
+
 def _targets(left: Node) -> Iterator[Node]:
     """Yield the names that an assignment binds. ``a.b`` and ``a[0]`` bind no name."""
     cursor = left.walk()
@@ -357,11 +375,14 @@ def _signature_end(definition: Node) -> int:
 
 
 def _docstring(body: Node) -> Span | None:
-    """Return the string that is the first statement, if Python would use it as a docstring."""
+    """Return the string that is the first statement, if Python would use it as a docstring.
+
+    Parentheses around it are allowed and are not part of the range.
+    """
     first = next((child for _, child in _children(body) if child.type != "comment"), None)
     if first is None or first.type != "expression_statement" or first.child_count != 1:
         return None
-    text = first.child(0)
+    text = _without_parentheses(first.child(0))
     if text is None:
         return None
     strings: Iterator[Node]

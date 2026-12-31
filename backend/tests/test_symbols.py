@@ -153,6 +153,10 @@ class A:
     def bare(self): pass
     @property()
     def called(self): pass
+    @other
+    @classmethod
+    @property
+    def stacked(cls): pass
     if x:
         def conditional(self): pass
     @property
@@ -176,6 +180,7 @@ def function(): pass
         ("unrelated", DefinitionKind.METHOD, 1),
         ("bare", DefinitionKind.METHOD, 1),
         ("called", DefinitionKind.METHOD, 1),
+        ("stacked", DefinitionKind.CLASS_METHOD, 1),
         ("conditional", DefinitionKind.METHOD, 1),
         ("Inner", DefinitionKind.CLASS, 1),
         ("function", DefinitionKind.FUNCTION, 1),
