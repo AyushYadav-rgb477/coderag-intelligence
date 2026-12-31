@@ -16,6 +16,7 @@ consequences.
 | [0009](0009-database-access-and-migrations.md) | Database access and migrations |
 | [0010](0010-atomic-ingestion-and-recovery.md) | Atomic ingestion and recovery |
 | [0011](0011-stable-file-ids.md) | Stable file IDs |
+| [0012](0012-isolated-source-parser.md) | Isolated source parser |
 
 ## Process
 

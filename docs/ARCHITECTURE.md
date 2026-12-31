@@ -128,13 +128,16 @@ flowchart TD
 - **Fetch:** files are read from Git objects and are never checked out. This keeps content
   identical on every platform and avoids hooks, filters and symbolic links. See
   [ADR 0008](decisions/0008-deterministic-source-extraction.md).
+- **Parse:** a separate process parses one file at a time and is replaced if it crashes or takes too
+  long. Syntax trees never leave it. See [ADR 0012](decisions/0012-isolated-source-parser.md).
 - **Chunk:** chunks follow code structure and stay within the embedding model's token limit.
   See [ADR 0007](decisions/0007-chunking-and-identity.md).
 - **Publish:** a version becomes searchable only after every index passes its checks.
 
 If any step fails, the job records the error and the new version is not published.
 
-The first four steps exist and run from the command line. They work as one unit:
+The first four steps exist and run from the command line. The parser exists too, but the ingestion
+does not use it yet. The four steps work as one unit:
 
 ```mermaid
 flowchart TD
@@ -239,7 +242,7 @@ flowchart LR
 | Git runs repository code | Bare repository, no checkout, no submodules, isolated Git configuration and only the HTTPS protocol | SEC-03 |
 | Paths or symbolic links escape the storage folder | Never write repository files by name, and skip symbolic links | SEC-04 |
 | Very large or slow repositories | Limits on size, file count and time, with cleanup | SEC-05 |
-| Hostile source code breaks a parser | File size and time limits, with parsing in the separate worker process | SEC-05 |
+| Hostile source code breaks a parser | File size and time limits, with parsing in its own process. It is not a security sandbox, and its memory is not limited yet | SEC-05 |
 | Data leaks between repositories | Every search requires a repository scope, checked again when results are loaded | SEC-06 |
 | Instructions hidden in code | Code is marked as data, the LLM has no tools, and the application validates its output | SEC-07 |
 | Harmful content in answers or code | The frontend escapes code and does not render raw HTML | SEC-07 |
@@ -260,6 +263,7 @@ machine. With Ollama they stay on it.
 | Database connection breaks during the commit | PostgreSQL is asked for the result on a new connection. If that fails too, both folders are kept and the next ingestion settles them |
 | Clone, parse or embedding job fails | The job shows the error, and any earlier index version stays available |
 | One file cannot be parsed | It is chunked as plain text and recorded |
+| The parser crashes or takes too long | The file is reported as failed, and the next file gets a new parser process |
 | Qdrant is unavailable | Questions fail with a clear error and do not silently use BM25 only |
 | LLM provider is unavailable or rate limited | A clear error is returned. Another provider is not used automatically |
 | Evidence is weak | The system abstains and shows what it found |

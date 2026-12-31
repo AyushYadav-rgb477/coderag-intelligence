@@ -5,29 +5,42 @@ Replace outdated content here instead of appending a history.
 
 ## Current project state
 
-- **Milestone:** M2, parsing and chunking (first of six issues)
-- **Issue:** [Issue 27, stable file IDs](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/27)
-- **Branch:** `feat/stable-file-ids`
-- **Base commit on `main`:** `67a3b6db1ad255f62afd30edeb91e1a04e33e84b`
+- **Milestone:** M2, parsing and chunking (second of six issues)
+- **Issue:** [Issue 28, Python parser](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/28)
+- **Branch:** `feat/python-parser`
+- **Base commit on `main`:** `082d2c142efd72bbadb1f4d171b42d2172555f08`
 - **Latest commit and working tree:** run `git log -1` and `git status`
 - **Application code:** backend settings (`backend/app/config.py`), repository URL validation,
   the complete ingestion with its command line
-  (`backend/app/ingestion/`), database tables and migrations (`backend/app/database/`), and a
-  frontend starting page (`frontend/src/App.tsx`)
+  (`backend/app/ingestion/`), database tables and migrations (`backend/app/database/`), the isolated
+  Python parser (`backend/app/parsers/`), and a frontend starting page (`frontend/src/App.tsx`)
 
 ## Completed work
 
 - M0 and M1 are complete, and their milestones are closed. See [PROGRESS.md](PROGRESS.md).
 - Created the M2 issues, 27 to 32, in the order they should be done.
 - Kept file IDs stable when a commit is ingested again, for issue 27.
+- Added the isolated Python parser for issue 28. Nothing uses it yet; issue 32 connects it.
 
 ## Modified files
 
-`backend/app/database/ingestion.py`, `backend/tests/test_ingestion.py`, and in `docs/`: ADR 0011, a
-note in ADR 0010, their index, `PROGRESS.md` and `HANDOFF.md`.
+`backend/app/parsers/` (new), `backend/app/config.py`, `backend/pyproject.toml`, `backend/uv.lock`,
+`.env.example`, the tests `test_syntax_tree.py`, `test_parser_process.py`, `faulty_parser_worker.py`
+and `test_config.py`, and in `docs/`: ADR 0012, its index, `ARCHITECTURE.md`, `REQUIREMENTS.md`,
+`PROGRESS.md` and `HANDOFF.md`.
 
 ## Implementation decisions
 
+- Parse only through `ParserProcess`, as a context manager. Never import `syntax_tree.py` in the
+  application, because a crash in the native code would end it. Only tests do that. See
+  [ADR 0012](decisions/0012-isolated-source-parser.md).
+- Extract symbols and chunks inside the parser process, in `answer` of `worker.py`, before the tree is
+  released. Then extend `ParseReport` and its validation, and review `MAX_RESPONSE_BYTES`, which is
+  only large enough for diagnostics.
+- Tree-sitter can set `has_error` without showing an error node, because it hides some tokens.
+  Decide with `ParseReport.outcome`, not by searching for error nodes.
+- Diagnostic codes are stable, like skip reasons. Never put source text into diagnostics or logs.
+- The parser and its grammar are pinned exactly. Upgrade both together and measure again.
 - The order of an ingestion, its lock and its recovery are in
   [ADR 0010](decisions/0010-atomic-ingestion-and-recovery.md). Change folders only through
   `RepositoryStorage`, and only while holding its `lock`. Take that file lock before
@@ -112,6 +125,10 @@ Run the [backend checks](../README.md#backend-checks) and
 
 ## Known limitations and open questions
 
+- The memory of the parser process is not limited. A 1 MB file used 905 MB in a test.
+- The parser process is no security sandbox. It has the rights of the user.
+- The Python grammar does not know the newest syntax, such as `lazy import`, and an unclosed bracket
+  can hide the definition after it.
 - Metadata of older commits stays in the database, but only the last ingested commit has its files on
   the disk.
 - The data folder must be on a local disk, and must not be shared by two machines or two databases.
@@ -138,8 +155,10 @@ Run the [backend checks](../README.md#backend-checks) and
 
 ## Decisions requiring owner approval
 
-- Review and merge of the issue 27 pull request.
-- Issue 28: the time limit for parsing one file, and how the parser is isolated.
+- Review and merge of the issue 28 pull request.
+- Whether the parser process gets a memory limit, is replaced regularly, or both. ADR 0012 has the
+  measurements and options.
+- Issue 32: the parsing time for a whole repository, and when to stop after repeated parser failures.
 - Issue 30: the design of source spans and of hashes for chunks with several spans.
 - Issue 31: how the tokenizer files are provided, after checking their license.
 - Issue 32: whether chunks of older commits are kept.
@@ -148,9 +167,8 @@ Run the [backend checks](../README.md#backend-checks) and
 
 ## Recommended next task
 
-After issue 27 is merged, present a plan for
-[issue 28](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/28), the Python parser.
-Measure parsing times on real repositories before proposing a limit.
+After issue 28 is merged, present a plan for
+[issue 29](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/29), symbols and imports.
 
 ## Review requirements
 
