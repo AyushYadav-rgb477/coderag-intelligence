@@ -1,6 +1,6 @@
 # ADR 0010: Atomic ingestion and recovery
 
-- **Status:** Accepted
+- **Status:** Accepted. Point 7 is superseded by [ADR 0011](0011-stable-file-ids.md)
 - **Date:** 2026-12-31
 
 ## Context
@@ -67,8 +67,8 @@ text is above the limit, it gets a batch of its own.
 
 ## Consequences
 
-- **File IDs change** when a commit is ingested again. Before M2 lets other tables refer to files,
-  evaluate upserts on `(commit_id, path_hash)`, which would keep the IDs.
+- **File IDs change** when a commit is ingested again. [ADR 0011](0011-stable-file-ids.md) replaced
+  this before M2 lets other tables refer to files.
 - **The data folder must be on a local disk.** On network drives, file locks can be missing or work
   only on one machine, depending on the server and its settings. The application cannot detect this
   reliably. An error is shown only if the disk rejects the lock.

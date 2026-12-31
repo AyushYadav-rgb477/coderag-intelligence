@@ -15,6 +15,7 @@ consequences.
 | [0008](0008-deterministic-source-extraction.md) | Deterministic source extraction |
 | [0009](0009-database-access-and-migrations.md) | Database access and migrations |
 | [0010](0010-atomic-ingestion-and-recovery.md) | Atomic ingestion and recovery |
+| [0011](0011-stable-file-ids.md) | Stable file IDs |
 
 ## Process
 
