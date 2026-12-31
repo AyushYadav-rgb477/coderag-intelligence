@@ -4,7 +4,7 @@ import hashlib
 import os
 import subprocess
 import time
-from collections.abc import Iterator
+from collections.abc import Generator
 from itertools import islice
 from pathlib import Path
 
@@ -94,7 +94,7 @@ def processes(monkeypatch: pytest.MonkeyPatch) -> list[subprocess.Popen[bytes]]:
 
 def read(
     repository: FetchedRepository, *, timeout_seconds: float = 60, max_file_bytes: int = MB
-) -> Iterator[IncludedFile | SkippedFile]:
+) -> Generator[IncludedFile | SkippedFile]:
     return _read_files(
         repository,
         excluded_files=SENSITIVE_FILES,
@@ -102,6 +102,7 @@ def read(
         max_file_bytes=max_file_bytes,
         max_files=5000,
         max_source_bytes=50 * MB,
+        max_skipped_files=50_000,
     )
 
 
@@ -310,6 +311,27 @@ def test_file_count_limit_counts_only_included_files(repository: Repository) -> 
         list(read_files(commit, Settings(max_included_files=2)))
 
 
+def test_skipped_file_limit_counts_only_skipped_files(repository: Repository) -> None:
+    files = {b"a.py": b"", b"b.bin": b"\0", b"c.py": b"", b"uv.lock": b""}
+    commit = repository.commit_files(files)
+    assert len(list(read_files(commit, Settings(max_skipped_files=2)))) == 4
+
+    commit = repository.commit_files(files | {b".env": b""})
+    with pytest.raises(SourceLimitError, match="more than 2 skipped files"):
+        list(read_files(commit, Settings(max_skipped_files=2)))
+
+
+def test_default_skipped_file_limit(repository: Repository) -> None:
+    blob = repository.blob(b"target")
+    entries = [(LINK, b"%05d" % number, blob) for number in range(50_001)]
+
+    results = read_files(repository.commit(repository.tree(*entries[:-1])), Settings())
+    assert sum(1 for _ in results) == 50_000
+    with pytest.raises(SourceLimitError, match="more than 50000 skipped files"):
+        for _ in read_files(repository.commit(repository.tree(*entries)), Settings()):
+            pass
+
+
 def test_default_file_count_limit(repository: Repository) -> None:
     blob = repository.blob(b"x\n")
     entries = [(FILE, b"%04d.py" % number, blob) for number in range(5001)]
@@ -341,7 +363,7 @@ def test_huge_file_list_is_read_lazily(
     assert len(list(islice(results, 1000))) == 1000
     assert [process.poll() for process in processes] == [None, None]
 
-    results.close()  # type: ignore[attr-defined]
+    results.close()
     assert len(processes) == 2
     assert None not in [process.poll() for process in processes]
 
