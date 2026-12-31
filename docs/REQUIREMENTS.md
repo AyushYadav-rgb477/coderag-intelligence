@@ -163,6 +163,7 @@ against measured clone and embedding times on the owner's machine.
 | Repository size on disk | 200 MB | Reject the repository |
 | Clone time | 120 seconds | Stop and clean up |
 | Included source files | 5,000 | Reject the repository |
+| Skipped files | 50,000 | Reject the repository |
 | Total included source | 50 MB | Reject the repository |
 | Single file size | 1 MB | Skip the file and record the reason |
 | Indexing jobs at one time | 1 | Queue the job |

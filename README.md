@@ -6,8 +6,8 @@ An open-source platform for understanding codebases. It will index public GitHub
 and answer questions about them with file and line-level citations, using hybrid retrieval,
 static code analysis and large language models.
 
-> **Status:** early development. The project foundation is in progress, and there is no usable
-> application yet. See [progress](docs/PROGRESS.md) and the [roadmap](docs/ROADMAP.md).
+> **Status:** early development. A command can store the file metadata of a repository, but it cannot
+> answer questions yet. See [progress](docs/PROGRESS.md) and the [roadmap](docs/ROADMAP.md).
 
 ## Backend setup
 
@@ -70,6 +70,29 @@ it in `.env` later does not change it in the database.
 
 Alembic does not detect changed check constraints. Add those to the migration by hand. A test
 compares the result with the models.
+
+### Ingest a repository
+
+Start the database and create its tables first. Then run this from `backend`:
+
+```powershell
+uv run python -m app.ingestion https://github.com/pallets/flask
+```
+
+This fetches the latest commit of the default branch and stores its file metadata. It prints the
+commit, the number of included files and why other files were skipped. To choose a branch or a full
+commit SHA, add `--ref main`. Running the command again replaces the metadata of the same commit.
+
+An ingestion is stored completely or not at all. The exit code is 0 for success, 1 for an error, 2 for
+wrong arguments and 3 if the database connection broke and the result is not known.
+
+**After a crash or exit code 3:** start the database and run the same command again. It first settles
+the interrupted ingestion. Do not delete files in `.data/repositories` yourself, because a
+`.previous.git` folder can be the only good copy.
+
+If the command says that a `.pending.json` file is damaged, stop all ingestions. Then delete that
+file and the folders in `.data/repositories` whose names start with the same characters, and ingest
+the repository again. This loses only downloaded copies, which are fetched again.
 
 ### Backend checks
 
