@@ -67,19 +67,23 @@ class NameTooLongError(Exception):
 def read_name(source: bytes, span: Span) -> str | None:
     """Return the name at a position, or None if there is no name.
 
-    Python allows spaces and continued lines around the dots of a module name. They are removed.
+    Python allows spaces and continued lines around the dots of a module name. They are removed, and
+    only the rest counts towards the limit. There can be as many of them as the file has bytes, so
+    callers must not read the same position again and again.
 
     Raises:
-        NameTooLongError: The name is too long. Very long text is not decoded.
+        NameTooLongError: The name is too long. It is not decoded if its bytes already show that.
     """
     start, end = span
-    if end - start > MAX_NAME_CHARACTERS * MAX_BYTES_PER_CHARACTER:
+    # A name with more dots than characters allowed is too long, so do not split at all of them.
+    parts = source[start:end].split(b".", MAX_NAME_CHARACTERS)
+    content = b".".join(part.strip(b" \t\f\r\n\\") for part in parts)
+    if len(content) > MAX_NAME_CHARACTERS * MAX_BYTES_PER_CHARACTER:
         raise NameTooLongError
     try:
-        text = source[start:end].decode()
+        name = content.decode()
     except UnicodeDecodeError:
         return None
-    name = ".".join(part.strip(" \t\f\r\n\\") for part in text.split("."))
     if len(name) > MAX_NAME_CHARACTERS:
         raise NameTooLongError
     return name if NAME.fullmatch(name) else None

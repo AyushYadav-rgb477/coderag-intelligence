@@ -24,6 +24,7 @@ from app.parsers.report import (
     SourceRange,
 )
 from app.parsers.worker_report import (
+    MAX_BYTES_PER_CHARACTER,
     FoundDefinition,
     FoundImport,
     FoundModuleName,
@@ -62,7 +63,7 @@ def read_report(content: bytes, source: bytes) -> ParseReport:
         diagnostics=report.diagnostics,
         diagnostic_count=report.diagnostic_count,
         definitions=_definitions(report.definitions, source, lines),
-        imports=tuple(_import(item, source, lines) for item in report.imports),
+        imports=_imports(report.imports, source, lines),
         module_names=tuple(_module_name(item, source, lines) for item in report.module_names),
     )
 
@@ -155,6 +156,7 @@ def _check_structure(report: WorkerReport) -> None:
     for imported in report.imports:
         _check_parent(imported.parent, len(definitions), imported.range, definitions)
         _check_import(imported)
+    _check_import_statements(report.imports)
 
     _check_statements([item.range for item in report.module_names], "Module-level names")
     outer = [item.range for item in definitions if item.parent is None]
@@ -209,8 +211,32 @@ def _check_statements(spans: Sequence[Span], what: str) -> None:
         _check(before == after or before[1] <= after[0], f"{what} are not in source order.")
 
 
+def _check_import_statements(imports: Sequence[FoundImport]) -> None:
+    """Check how the names of one statement belong together.
+
+    No text is then part of two names, except the module that a statement has in common. So reading
+    all names takes no longer than reading the file once.
+    """
+    for before, after in pairwise(imports):
+        if before.range != after.range:
+            continue
+        if before.name is None:  # import a, b
+            is_valid = after.name is None and _are_in_order(_parts(before)[-1:] + _parts(after))
+        else:  # from a import b, c
+            is_valid = (
+                after.name is not None
+                and (before.level, before.module) == (after.level, after.module)
+                and _are_in_order([*_parts(before)[-1:], after.name])
+            )
+        _check(is_valid, "The names of an import statement do not belong together.")
+
+
+def _parts(item: FoundImport) -> list[Span]:
+    return [part for part in (item.module, item.name, item.alias) if part is not None]
+
+
 def _check_import(item: FoundImport) -> None:
-    parts = [part for part in (item.module, item.name, item.alias) if part is not None]
+    parts = _parts(item)
     _check(
         all(_is_inside(part, item.range) for part in parts) and _are_in_order(parts),
         "The parts of an import are not in order.",
@@ -267,14 +293,27 @@ def _definitions(
 
 
 def _simple_name(source: bytes, span: Span) -> str:
-    """Read a name without dots."""
+    """Read a name without dots. It has no spaces either, so its bytes limit its characters."""
+    most_bytes = MAX_NAME_CHARACTERS * MAX_BYTES_PER_CHARACTER
+    _check(span[1] - span[0] <= most_bytes, "A name is too long.")
     name = _name(source, span)
     _check("." not in name and name != "*", "This is not a simple name.")
     return name
 
 
-def _import(item: FoundImport, source: bytes, lines: _Lines) -> ImportedName:
-    module = None if item.module is None else _name(source, item.module)
+def _imports(
+    found: Sequence[FoundImport], source: bytes, lines: _Lines
+) -> tuple[ImportedName, ...]:
+    # Thousands of names can have the same module, and its text in the source can be very long.
+    modules = {item.module for item in found if item.module is not None}
+    names = {span: _name(source, span) for span in modules}
+    return tuple(
+        _import(item, None if item.module is None else names[item.module], source, lines)
+        for item in found
+    )
+
+
+def _import(item: FoundImport, module: str | None, source: bytes, lines: _Lines) -> ImportedName:
     alias = None if item.alias is None else _simple_name(source, item.alias)
     name = None if item.name is None else _name(source, item.name)
     _check(module != "*", "A module has no name.")

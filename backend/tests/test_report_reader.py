@@ -262,6 +262,9 @@ def test_correct_symbols_are_accepted() -> None:
         ("imports.1.level", 0, "no module"),
         ("imports.1.level", 10_000, "too many dots"),
         ("imports.1.name", None, "relative import has no name"),
+        ("imports.2.level", 2, "do not belong together"),
+        ("imports.2.module", at(b"import d"), "do not belong together|parts of an import"),
+        ("imports.2.name", at(b"d"), "do not belong together|no name"),
         ("module_names.0.name", at(b"h()"), "name is outside its statement"),
         ("module_names.0.name", at(b"X ="), "no name"),
         ("module_names.1.range", at(b"= Y"), "not in source order"),
@@ -279,6 +282,28 @@ def test_wrong_symbols_are_rejected(path: str, value: Any, reason: str) -> None:
 
     with pytest.raises((ValidationError, InvalidMessageError), match=reason):
         read_report(content, SOURCE)
+
+
+def test_modules_of_one_statement_must_not_overlap() -> None:
+    """Otherwise a wrong report could make the application read the same text 10,000 times."""
+    source = b"import a" + b" " * 100 + b".b, c\n"
+    report = json.loads(answer({PYTHON: create_parser(PYTHON)}, b"python\n" + source))
+    assert len(read_report(json.dumps(report).encode(), source).imports) == 2
+
+    start, end = report["imports"][0]["module"]
+    report["imports"][1]["module"] = [start, end - 1]
+    with pytest.raises(InvalidMessageError, match="do not belong together"):
+        read_report(json.dumps(report).encode(), source)
+
+
+def test_simple_name_with_much_space_is_not_read() -> None:
+    source = b"x" + b" " * 5000 + b"= 1\n"
+    report = json.loads(answer({PYTHON: create_parser(PYTHON)}, b"python\n" + source))
+    assert read_report(json.dumps(report).encode(), source).module_names[0].name == "x"
+
+    report["module_names"][0]["name"] = [0, 5001]
+    with pytest.raises(InvalidMessageError, match="too long"):
+        read_report(json.dumps(report).encode(), source)
 
 
 def test_module_level_name_inside_a_definition_is_rejected() -> None:

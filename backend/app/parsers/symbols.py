@@ -86,6 +86,7 @@ class SymbolFinder:
         self._has_error = tree.root_node.has_error
         self._count = 0
         self._name_lengths: list[int] = []  # Of the qualified name of each definition.
+        self._valid_module: Span | None = None  # The last module name that was read.
 
     def run(self) -> None:
         """Find all symbols in source order.
@@ -224,7 +225,10 @@ class SymbolFinder:
             node = expression.child_by_field_name("attribute")
         if node is None or node.type != "identifier":
             return None
-        return read_name(self._source, _span(node))
+        try:
+            return read_name(self._source, _span(node))
+        except NameTooLongError:
+            return None  # It is not recorded, so its length does not matter.
 
     def _add_imports(self, node: Node, place: _Place) -> None:
         module: Span | None = None
@@ -262,10 +266,15 @@ class SymbolFinder:
     ) -> None:
         """Keep one imported name, unless a syntax error left a part of it without text."""
         alias_span = None if alias is None else _span(alias)
-        parts = [part for part in (module, name, alias_span) if part is not None]
-        if any(read_name(self._source, part) is None for part in parts):
-            return
         if module is None and level == 0:
+            return
+        # All names of one statement have the same module, and its text can be very long.
+        if module is not None and module != self._valid_module:
+            if read_name(self._source, module) is None:
+                return
+            self._valid_module = module
+        parts = [part for part in (name, alias_span) if part is not None]
+        if any(read_name(self._source, part) is None for part in parts):
             return
         self._use_symbols()
         self.imports.append(
