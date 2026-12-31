@@ -38,7 +38,9 @@ tests, `docs/PROGRESS.md` and `docs/HANDOFF.md`.
   one.
 - Repeated or unsorted paths reject the repository, because Git never creates such a list.
 - Reading files uses `CODERAG_FETCH_TIMEOUT_SECONDS` again as its own time limit. This includes the
-  time the caller spends on each file. One path may be as long as the file size limit.
+  time the caller spends on each file. The owner approved this on 2026-12-31.
+- One path may have as many bytes as the file size limit. Only the path counts, not Git's details
+  before it, and finished and unfinished records get the same check.
 - Files with an unknown language are included and count towards the limits.
 - Secret files are skipped through `CODERAG_EXCLUDED_FILES`, a JSON list where the last matching
   pattern decides.
@@ -95,7 +97,6 @@ Run the [backend checks](../README.md#backend-checks) and
 ## Known limitations and open questions
 
 - The number of skipped files has no limit of its own; only the time limit stops a hostile list.
-  Decide on a limit before issue 20 stores skipped files.
 - A path that is not UTF-8 is recorded with `\xNN` text, so two different paths could look the same.
 - Files are classified by name. Source code inside `build`, `dist`, `target` or `vendor` is skipped,
   `.h` is always C, and generated code with an ordinary name is included.
@@ -117,7 +118,11 @@ Run the [backend checks](../README.md#backend-checks) and
 ## Decisions requiring owner approval
 
 - Review and merge of the issue 18 pull request.
-- A limit for the number of skipped files.
+- Before issue 20 stores files in PostgreSQL:
+  - Limit the number of skipped files. The proposal is a configurable limit of 50,000 that rejects
+    the repository.
+  - Decide how to identify paths that are not UTF-8. The recorded text is not unique, so it cannot
+    be a key.
 - The interface sketch in the original plan shows an Evaluation page, but the task list does
   not include one. It is not in the roadmap unless the owner adds it.
 
