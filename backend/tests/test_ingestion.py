@@ -6,7 +6,9 @@ They use a local Git repository in place of GitHub, and a real PostgreSQL server
 import os
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Generator, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -147,13 +149,14 @@ def ids(engine: Engine) -> tuple[list[Row], list[Row]]:
 def stored_commit(storage: RepositoryStorage) -> str | None:
     """The commit in the data folder, after checking that nothing else is left."""
     folder = storage.path.parent
-    assert [path for path in folder.iterdir() if path != storage.path] == []
+    # The lock file always stays.
+    assert set(folder.iterdir()) - {storage.path} == {storage.lock_file}
     return git(storage.path, "rev-parse", FETCHED_REF) if storage.path.exists() else None
 
 
-def assert_unlocked(engine: Engine) -> None:
+def assert_unlocked(engine: Engine, storage: RepositoryStorage) -> None:
     other = other_engine(engine)
-    with repository_lock(other, URL):
+    with storage.lock(), repository_lock(other, URL):
         pass
     other.dispose()
 
@@ -202,7 +205,7 @@ def test_metadata_of_a_commit_is_stored(
     )
     assert stored["image.png"][4:] == ("binary", None, None, None, None)
     assert stored_commit(storage) == head
-    assert_unlocked(engine)
+    assert_unlocked(engine, storage)
 
 
 def test_same_commit_twice_gives_the_same_metadata(
@@ -283,7 +286,7 @@ def test_failure_after_several_batches_changes_nothing(
     assert batches == [1000, 1000]
     assert (rows(engine), ids(engine)) == before
     assert stored_commit(storage) == old
-    assert_unlocked(engine)
+    assert_unlocked(engine, storage)
 
 
 def test_batches_are_limited_by_rows_and_path_bytes(engine: Engine) -> None:
@@ -378,7 +381,7 @@ def test_failed_fetch_changes_nothing(
 
     assert rows(engine) == before
     assert stored_commit(storage) == old
-    assert_unlocked(engine)
+    assert_unlocked(engine, storage)
 
 
 def test_failed_folder_replacement_changes_nothing(
@@ -404,7 +407,7 @@ def test_failed_folder_replacement_changes_nothing(
 
     assert (rows(engine), ids(engine)) == before
     assert stored_commit(storage) == old
-    assert_unlocked(engine)
+    assert_unlocked(engine, storage)
 
 
 def test_commit_that_postgresql_rejects_changes_nothing(
@@ -432,7 +435,7 @@ def test_commit_that_postgresql_rejects_changes_nothing(
 
     assert (rows(engine), ids(engine)) == before
     assert stored_commit(storage) == old
-    assert_unlocked(engine)
+    assert_unlocked(engine, storage)
 
 
 def lose_connection(engine: Engine, *, stored: bool) -> Callable[[Connection], None]:
@@ -468,7 +471,7 @@ def test_lost_connection_after_the_commit_is_a_success(
     assert result.commit_sha == latest
     assert latest in {row[1] for row in rows(engine)}
     assert stored_commit(storage) == latest
-    assert_unlocked(engine)
+    assert_unlocked(engine, storage)
 
 
 @pytest.mark.parametrize("ingested_before", [False, True])
@@ -490,7 +493,7 @@ def test_lost_connection_before_the_commit_changes_nothing(
 
     assert (rows(engine), ids(engine)) == before
     assert stored_commit(storage) == old
-    assert_unlocked(engine)
+    assert_unlocked(engine, storage)
 
 
 def lose_the_outcome(
@@ -629,7 +632,7 @@ def test_interruption_after_the_commit_keeps_the_result(
         ingest()
 
     assert {row[1] for row in rows(engine)} == {stored_commit(storage)}
-    assert_unlocked(engine)
+    assert_unlocked(engine, storage)
 
 
 def test_failed_cleanup_after_the_commit_is_a_success(
@@ -659,7 +662,7 @@ def test_failed_cleanup_after_the_commit_is_a_success(
     assert stored_commit(storage) == latest
 
 
-# Takes the lock like an ingestion does, and holds it until it is stopped.
+# Holds only the database lock, like an ingestion with another data folder.
 LOCK_HOLDER = """
 import sys, time
 from app.config import Settings
@@ -683,8 +686,11 @@ def database_environment(settings: Settings) -> dict[str, str]:
     }
 
 
-def test_repository_in_use_by_another_process_is_rejected(
-    ingest: Callable[..., IngestionResult], engine: Engine, settings: Settings
+def test_database_lock_of_another_process_rejects_the_ingestion(
+    ingest: Callable[..., IngestionResult],
+    engine: Engine,
+    settings: Settings,
+    storage: RepositoryStorage,
 ) -> None:
     holder = subprocess.Popen(
         [sys.executable, "-c", LOCK_HOLDER, URL],
@@ -699,7 +705,7 @@ def test_repository_in_use_by_another_process_is_rejected(
             assert holder.stdout.readline() == "locked\n"
             with pytest.raises(RepositoryBusyError, match="already being ingested"):
                 ingest()
-            assert not settings.data_dir.exists()
+            assert stored_commit(storage) is None
             with repository_lock(engine, "https://github.com/owner/other"):
                 pass
         finally:
@@ -736,6 +742,108 @@ def end_lock_holder(engine: Engine) -> None:
         )
         assert ended.scalars().all() == [True]
     other.dispose()
+
+
+# A complete ingestion that stops just before its commit, when the new repository is in place.
+STOP_BEFORE_COMMIT = """
+import sys, time
+from pathlib import Path
+from app.ingestion import pipeline
+from app.ingestion.__main__ import main
+from local_ingestion import fetch_from
+
+def stop(connection):
+    print("replaced", flush=True)
+    time.sleep(60)
+
+pipeline.fetch_repository = fetch_from(Path(sys.argv[1]))
+pipeline._commit = stop
+main(sys.argv[2:])
+"""
+
+
+def test_killed_ingestion_releases_its_locks_and_is_undone(
+    ingest: Callable[..., IngestionResult],
+    engine: Engine,
+    settings: Settings,
+    source: Path,
+    storage: RepositoryStorage,
+) -> None:
+    old = ingest().commit_sha
+    before = rows(engine), ids(engine)
+    latest = commit_file(source, "second.py", b"")
+    tests = Path(__file__).resolve().parent
+    process = subprocess.Popen(
+        [sys.executable, "-c", STOP_BEFORE_COMMIT, str(source), URL],
+        env=os.environ
+        | database_environment(settings)
+        | {"PYTHONPATH": os.pathsep.join([str(tests.parent), str(tests)])},
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    with process:
+        try:
+            assert process.stdout is not None
+            assert process.stdout.readline() == "replaced\n"
+            with pytest.raises(RepositoryBusyError, match="already being ingested"):
+                ingest()
+            assert git(storage.path, "rev-parse", FETCHED_REF) == latest
+            assert git(storage.previous, "rev-parse", FETCHED_REF) == old
+        finally:
+            process.kill()
+
+    # The operating system and PostgreSQL may need a moment to notice the end of the process.
+    deadline = time.monotonic() + 5
+    while True:
+        try:
+            with storage.lock(), repository_lock(engine, URL, wait=True):
+                break
+        except RepositoryBusyError:
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+
+    with pytest.raises(RepositoryFetchError):
+        ingest("missing")
+    assert (rows(engine), ids(engine)) == before
+    assert stored_commit(storage) == old
+    assert_unlocked(engine, storage)
+
+
+def test_file_lock_is_taken_first_and_released_last(
+    ingest: Callable[..., IngestionResult],
+    engine: Engine,
+    storage: RepositoryStorage,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    file_lock_held: list[tuple[str, bool]] = []
+
+    def record(moment: str) -> None:
+        try:
+            with RepositoryStorage(parse_repository_url(URL), storage.path.parents[1]).lock():
+                file_lock_held.append((moment, False))
+        except RepositoryBusyError:
+            file_lock_held.append((moment, True))
+
+    @contextmanager
+    def recorded(*arguments: Any, **options: Any) -> Iterator[Connection]:
+        record("before")
+        with repository_lock(*arguments, **options) as connection:
+            yield connection
+        record("after")
+
+    monkeypatch.setattr(pipeline, "repository_lock", recorded)
+    monkeypatch.setattr(pipeline, "_commit", lose_connection(engine, stored=True))
+    ingest()
+    record("end")
+
+    # The inner pair is the new connection that checks the result of the commit.
+    assert file_lock_held == [
+        ("before", True),
+        ("before", True),
+        ("after", True),
+        ("after", True),
+        ("end", False),
+    ]
 
 
 @pytest.mark.parametrize("move", ["old repository away", "new repository into place"])
@@ -854,11 +962,13 @@ def test_statement_time_is_limited(settings: Settings) -> None:
     engine.dispose()
 
 
-def test_lock_is_released_when_the_connection_breaks(engine: Engine) -> None:
+def test_lock_is_released_when_the_connection_breaks(
+    engine: Engine, storage: RepositoryStorage
+) -> None:
     with repository_lock(engine, URL) as connection:
         end_session(engine, connection)
 
-    assert_unlocked(engine)
+    assert_unlocked(engine, storage)
 
 
 @pytest.fixture

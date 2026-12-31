@@ -64,7 +64,9 @@ def ingest_repository(
     parsed_reference = parse_reference(reference)
     storage = RepositoryStorage(repository, settings.data_dir)
 
-    with repository_lock(engine, repository.url) as connection:
+    # The database lock ends with its session, but this process may still be changing folders then.
+    # The file lock covers that. Always take the file lock first.
+    with storage.lock(), repository_lock(engine, repository.url) as connection:
         storage.recover(lambda transaction_id: was_committed(connection, transaction_id))
         commit_sha, summary = _ingest(
             repository, parsed_reference, settings, engine, connection, storage
@@ -94,7 +96,7 @@ def _ingest(
                 # Reuse the limit for one path instead of adding another limit.
                 max_batch_bytes=settings.max_file_mb * BYTES_PER_MB,
             )
-        # This also proves that the connection, and with it the lock, still exists.
+        # This also proves that the database connection still exists.
         transaction_id = current_transaction_id(connection)
         storage.replace(fetched.path, fetched.commit_sha, transaction_id)
         try:
@@ -125,14 +127,14 @@ def _check_commit(
 
     The error alone does not tell. If the connection breaks, PostgreSQL may have stored everything
     before its answer was lost. PostgreSQL remembers the result, so ask for it on a new connection.
-    The folders change only while the lock is held again and the result is certain.
+    The folders change only when the result is certain. The file lock is held all the time, so no
+    other process can change them while the database lock is taken again.
     """
     connection.invalidate()  # Ends the old session, so that its lock and transaction end too.
     stored = None
     try:
         with repository_lock(engine, repository.url, wait=True) as checking:
             stored = was_committed(checking, transaction_id)
-            # Another process may have settled this attempt already. These calls then do nothing.
             if stored:
                 _clean_up_stored(repository, storage.finish)
             elif stored is False:

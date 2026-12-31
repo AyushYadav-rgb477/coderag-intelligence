@@ -10,8 +10,9 @@ Every repository uses these names in ``data_dir/repositories``:
 - ``<hash>.previous.git``: the old repository during a replacement.
 - ``<hash>.pending.json``: a note that a replacement is not finished. It is written before the
   folders change and deleted last, so an interrupted replacement can always be settled later.
+- ``<hash>.lock``: an empty file for :meth:`RepositoryStorage.lock`. It is never deleted.
 
-Only the process that holds the repository lock may use this module.
+Call the other methods only while holding this lock.
 """
 
 import json
@@ -20,10 +21,12 @@ import os
 import tempfile
 import uuid
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from app.database.ingestion import RepositoryBusyError
+from app.ingestion.file_lock import FileLockedError, file_lock
 from app.ingestion.repository_fetch import remove_directory, repository_path
 from app.ingestion.repository_url import RepositoryURL
 
@@ -52,10 +55,37 @@ class RepositoryStorage:
         self.path = repository_path(repository, data_dir)
         self.previous = self.path.with_name(f"{self.path.stem}.previous.git")
         self.pending = self.path.with_name(f"{self.path.stem}.pending.json")
+        self.lock_file = self.path.with_name(f"{self.path.stem}.lock")
         self._url = repository.url
         self._operation_id = uuid.uuid4().hex
         # Shorter, because Git adds more folders inside, and Windows limits paths to 260 characters.
         self._staging_prefix = f"{self.path.stem[:32]}-"
+
+    @contextmanager
+    def lock(self) -> Iterator[None]:
+        """Keep other processes away from the folders, without depending on the database.
+
+        Always take this lock before the database lock, and hold it until the folders are final.
+
+        Raises:
+            RepositoryBusyError: Another ingestion holds the lock.
+            RepositoryStorageError: The data folder cannot be used or does not support locks.
+        """
+        with ExitStack() as stack:
+            # Only errors of taking the lock are translated, not errors of the work under it.
+            try:
+                self.lock_file.parent.mkdir(parents=True, exist_ok=True)
+                stack.enter_context(file_lock(self.lock_file))
+            except FileLockedError as error:
+                raise RepositoryBusyError(
+                    "This repository is already being ingested. Try again when that has finished."
+                ) from error
+            except OSError as error:
+                raise RepositoryStorageError(
+                    f"The lock file {self.lock_file} could not be used. Check that the data folder "
+                    "is writable and on a local disk."
+                ) from error
+            yield
 
     def recover(self, was_committed: Callable[[str], bool | None]) -> None:
         """Clean up after an ingestion that was interrupted.
