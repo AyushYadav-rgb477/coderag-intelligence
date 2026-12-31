@@ -125,7 +125,8 @@ Run the [backend checks](../README.md#backend-checks) and
 
 ## Known limitations and open questions
 
-- The memory of the parser process is not limited. A 1 MB file used 905 MB in a test.
+- The memory of the parser process is not limited. A 1 MB file used 905 MB in a test. Issue 36 must
+  solve this before issue 32 connects the parser to the ingestion.
 - The parser process is no security sandbox. It has the rights of the user.
 - The Python grammar does not know the newest syntax, such as `lazy import`, and an unclosed bracket
   can hide the definition after it.
@@ -156,8 +157,8 @@ Run the [backend checks](../README.md#backend-checks) and
 ## Decisions requiring owner approval
 
 - Review and merge of the issue 28 pull request.
-- Whether the parser process gets a memory limit, is replaced regularly, or both. ADR 0012 has the
-  measurements and options.
+- Issue 36: the memory limit of the parser process, and whether it is also replaced regularly. ADR 0012
+  has the measurements and options.
 - Issue 32: the parsing time for a whole repository, and when to stop after repeated parser failures.
 - Issue 30: the design of source spans and of hashes for chunks with several spans.
 - Issue 31: how the tokenizer files are provided, after checking their license.

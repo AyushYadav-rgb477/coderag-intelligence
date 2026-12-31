@@ -29,8 +29,11 @@ process.
    application is gone while the parser hangs, a native timer in the parser process ends it after
    twice the time limit.
 6. **Messages:** a fixed header with a marker, the request number and the length, then the content.
-   Responses are JSON of at most 64 KiB, and the application validates every field. The process gets
-   none of the application's environment variables, because they can hold secrets.
+   Responses are JSON of at most 64 KiB, and the application validates every field. It also checks
+   that the lines of each diagnostic match its bytes in the original source. The process gets none
+   of the application's environment variables, because they can hold secrets. The 64 KiB are enough
+   for 100 diagnostics. Issues 29 and 30 must review this limit before they return symbols and
+   chunks.
 7. **Memory:** the tree is released before the response is sent. There is no memory limit yet. See
    [Memory](#memory).
 
@@ -88,8 +91,9 @@ WSL, Python 3.14):
 - Linux did not. The process stayed at its highest value, 384 MB, until it ended. The C library keeps
   the memory for later use. Its function `malloc_trim` reduced 396 MB to 20 MB in one test.
 
-Options, for the owner to decide before they are added, because they need new limits or code for one
-operating system:
+[Issue 36](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/36) adds a hard limit
+before issue 32 connects the parser to the ingestion. The owner approves the number first. Options to
+evaluate there:
 
 | Option | Effect | Cost |
 |---|---|---|
@@ -97,7 +101,7 @@ operating system:
 | Replace the process after a number of files, or above a memory value | Limits how long memory is kept, not the highest use | A new number, and 0.6 s for each start |
 | Call `malloc_trim` after each file | Same as above, without a new number | Works only with the GNU C library |
 
-Until then, the time limit is the only thing that ends a growing parser.
+Until then, the time limit is the only thing that ends a growing parser, and it is not enough.
 
 ## Decisions for issue 32
 
