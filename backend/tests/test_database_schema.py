@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.database.models import Base, Commit, File, Repository
 from app.ingestion.file_filter import SkipReason
+from app.ingestion.repository_url import InvalidRepositoryURLError, parse_repository_url
 
 BACKEND = Path(__file__).resolve().parents[1]
 TABLES = {"repositories", "commits", "files"}
@@ -191,6 +192,44 @@ def test_repository_url_is_unique(connection: Connection) -> None:
 )
 def test_url_must_be_normalized(url: str, connection: Connection) -> None:
     assert_rejected(connection, Repository, {"url": url}, "ck_repositories_normalized_url")
+
+
+@pytest.mark.parametrize(
+    ("path", "accepted"),
+    [
+        ("owner/name", True),
+        ("owner/.github", True),
+        ("owner/name.github.io", True),
+        ("owner/name.git.", True),
+        ("owner/namegit", True),
+        ("a" * 39 + "/" + "b" * 100, True),
+        ("owner/name.git", False),
+        ("owner/name.git.git", False),
+        ("owner/.git", False),
+        ("owner/.", False),
+        ("owner/..", False),
+        ("owner/...", False),
+        ("a" * 40 + "/name", False),
+        ("owner/" + "b" * 101, False),
+        ("-owner/name", False),
+        ("own.er/name", False),
+        ("owner/", False),
+        ("/name", False),
+        ("owner/name/extra", False),
+    ],
+)
+def test_url_rules_match_the_parser(path: str, accepted: bool, connection: Connection) -> None:
+    url = f"https://github.com/{path}"
+    try:
+        canonical = parse_repository_url(url).url == url
+    except InvalidRepositoryURLError:
+        canonical = False
+    assert canonical is accepted
+
+    if accepted:
+        add_repository(connection, url)
+    else:
+        assert_rejected(connection, Repository, {"url": url}, "ck_repositories_normalized_url")
 
 
 def test_commit_is_unique_within_its_repository(connection: Connection) -> None:
