@@ -6,11 +6,13 @@ be wrong about what is at a position.
 """
 
 import re
+from typing import Annotated
 
-from pydantic import NonNegativeInt
+from pydantic import FailFast, Field, NonNegativeInt
 
 from app.parsers.report import (
     MAX_NAME_CHARACTERS,
+    MAX_SYMBOLS,
     DefinitionKind,
     Model,
     ModuleNameKind,
@@ -19,7 +21,11 @@ from app.parsers.report import (
 )
 
 # The first byte, and the first byte after the end.
-type Span = tuple[NonNegativeInt, NonNegativeInt]
+type Span = Annotated[tuple[NonNegativeInt, NonNegativeInt], FailFast()]
+
+# Every entry is a symbol, so no list can have more of them than all lists together. The reader
+# still checks the sum.
+type Symbols[Item] = Annotated[tuple[Item, ...], Field(max_length=MAX_SYMBOLS), FailFast()]
 
 # Tree-sitter and Python know different Unicode versions, so other characters are not checked.
 IDENTIFIER = r"[A-Za-z_\x80-\U0010ffff][0-9A-Za-z_\x80-\U0010ffff]*"
@@ -36,7 +42,7 @@ class FoundDefinition(Model):
     signature: Span
     name: Span
     docstring: Span | None
-    decorators: tuple[Span, ...]
+    decorators: Symbols[Span]
 
 
 class FoundImport(Model):
@@ -56,9 +62,9 @@ class FoundModuleName(Model):
 
 
 class WorkerReport(ProblemReport):
-    definitions: tuple[FoundDefinition, ...]
-    imports: tuple[FoundImport, ...]
-    module_names: tuple[FoundModuleName, ...]
+    definitions: Symbols[FoundDefinition]
+    imports: Symbols[FoundImport]
+    module_names: Symbols[FoundModuleName]
     statement_starts: StatementStarts | None
 
 

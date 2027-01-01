@@ -5,10 +5,10 @@ Replace outdated content here instead of appending a history.
 
 ## Current project state
 
-- **Milestone:** M2, parsing and chunking (fifth issue)
-- **Issue:** [Issue 31, token limit](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/31)
-- **Branch:** `feat/token-aware-chunking`
-- **Base commit on `main`:** `795566a6d449d858abf0f01e3e10bbecfccaa493`
+- **Milestone:** M2, parsing and chunking (sixth issue)
+- **Issue:** [Issue 40, memory for checking parser answers](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/40)
+- **Branch:** `fix/parser-response-memory`
+- **Base commit on `main`:** `12a99dbd38bb6e91c8701fbdc7e6370fc3537eee`
 - **Latest commit and working tree:** run `git log -1` and `git status`
 - **Application code:** backend settings (`backend/app/config.py`), repository URL validation, the
   complete ingestion with its command line (`backend/app/ingestion/`), database tables and
@@ -19,21 +19,20 @@ Replace outdated content here instead of appending a history.
 ## Completed work
 
 - M0 and M1 are complete, and their milestones are closed. See [PROGRESS.md](PROGRESS.md).
-- Created the M2 issues. The approved order is 27, 28, 29, 30, 31, 36, 32. Issue 40 must
-  also be done before 32. Issues 35 and 38 are separate.
+- Created the M2 issues. The approved order is 27, 28, 29, 30, 31, 40, 36, 32.
+  Issues 35 and 38 are separate.
 - Kept file IDs stable when a commit is ingested again, for issue 27.
 - Added the isolated Python parser for issue 28. Nothing uses it yet; issue 32 connects it.
 - Added definitions, imports and module-level names to its report for issue 29.
 - Added chunks with source spans, identities and hashes for issue 30.
 - Added the tokenizer, and split chunks that are too large, for issue 31.
+- Limited the memory for checking wrong answers of the parser process, for issue 40.
 
 ## Modified files
 
-In `backend/app/chunking/`: `tokenizer.py`, `limits.py`, `header.py`, `source_text.py`, `splitter.py`
-and `bge_tokenizer/` are new, `chunker.py` and `chunks.py` changed. In `backend/app/parsers/`:
-`statements.py` is new, and the report, its reader and `worker.py` have the statement boundaries.
-Also `.gitleaksignore`, `config.py`, `.env.example`, `.gitattributes`, the dependencies, tests, and ADR 0015 with the
-documents that refer to it.
+In `backend/app/parsers/`: `report.py`, `worker_report.py` and `report_reader.py`. In
+`backend/tests/`: `malformed_answers.py` is new, and the tests of the report reader and the parser
+process use it. Also ADR 0016 with the documents that refer to it.
 
 ## Implementation decisions
 
@@ -60,6 +59,8 @@ documents that refer to it.
   `worker.py`. It sends a `WorkerReport` with positions only. `read_report` in `report_reader.py`
   checks it against the source and creates the `ParseReport` that callers see. To add a field, change
   all three. See [ADR 0013](decisions/0013-symbols-and-imports.md).
+- Every list in `WorkerReport` needs `FailFast` and a maximum length, and every new kind of object
+  belongs into `KEYS` in `report_reader.py`. See [ADR 0016](decisions/0016-checking-parser-answers.md).
 - The checks of a report prove that it fits the file, not that it is right. Compare changes of the
   extraction with Python's `ast`, as the tests do.
 - `symbols.py` must not use recursion, `node.children` or `node.parent`. The first two fail or need
@@ -191,10 +192,7 @@ Run the [backend checks](../README.md#backend-checks) and
 
 ## Decisions requiring owner approval
 
-- Review and merge of the issue 31 pull request. The header limit of its allowed tokens times 100
-  characters, and the exception in `.gitleaksignore` for one public hash, are approved.
-- Issue 40: any new limit for the answers of the parser process. A wrong answer can make the
-  application use 4.5 GB, so this must be solved before issue 32. ADR 0014 has the measurement.
+- Review and merge of the issue 40 pull request.
 - Issue 36: the memory limit of the parser process, and whether it is also replaced regularly. ADR 0012
   has the measurements and options.
 - Issue 32: the parsing time for a whole repository, and when to stop after repeated parser failures.
@@ -204,10 +202,9 @@ Run the [backend checks](../README.md#backend-checks) and
 
 ## Recommended next task
 
-After issue 31 is merged, present a plan for [issue
+After issue 40 is merged, present a plan for [issue
 36](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/36), the memory limit of the
-parser process, or for [issue 40](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/40),
-the check of its answers. Both must be done before issue 32.
+parser process. It must be done before issue 32, and the limit needs the owner's approval.
 
 ## Review requirements
 

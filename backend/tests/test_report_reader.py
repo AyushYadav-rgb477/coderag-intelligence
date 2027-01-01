@@ -1,9 +1,11 @@
 """Tests for the checks of a report from the parser process."""
 
 import json
+import traceback
 from typing import Any
 
 import pytest
+from malformed_answers import DEFINITION, MALFORMED, REPORT, dumps
 from pydantic import ValidationError
 
 from app.parsers.protocol import MAX_RESPONSE_BYTES, InvalidMessageError
@@ -19,6 +21,7 @@ from app.parsers.report import (
 from app.parsers.report_reader import read_report
 from app.parsers.syntax_tree import create_parser
 from app.parsers.worker import answer
+from app.parsers.worker_report import FoundDefinition
 
 Range = tuple[int, int, int, int]
 
@@ -43,12 +46,14 @@ FAILED = ParseReport.failed(DiagnosticCode.TIMEOUT).model_dump_json().encode()
 @pytest.mark.parametrize(
     ("content", "reason"),
     [
-        pytest.param(b"", "EOF", id="empty"),
-        pytest.param(b"\xff\xff", "Invalid JSON", id="not utf-8"),
+        pytest.param(b"", "EOF|not valid JSON", id="empty"),
+        pytest.param(b"\xff\xff", "(?i)valid JSON", id="not utf-8"),
         pytest.param(b"[]", "valid dictionary|object", id="other json"),
-        pytest.param(report_json("complete", 0)[:-1], "EOF", id="cut"),
+        pytest.param(report_json("complete", 0)[:-1], "EOF|not valid JSON", id="cut"),
         pytest.param(
-            report_json("complete", 0)[:-1] + b', "extra": 1}', "Extra inputs", id="unknown field"
+            report_json("complete", 0)[:-1] + b', "extra": 1}',
+            "Extra inputs|wrong keys",
+            id="unknown field",
         ),
         pytest.param(
             report_json("complete", 0).replace(b"0", b'"0"'), "valid integer", id="text as number"
@@ -391,10 +396,8 @@ def test_limit_of_statements_is_checked_again() -> None:
         pytest.param([1, 2, *["x"] * 100], (2,), id="after valid ones"),
         pytest.param([1] * MAX_STATEMENT_STARTS + ["x"], (MAX_STATEMENT_STARTS,), id="last"),
         pytest.param([[1]] * 100, (0,), id="lists"),
-        pytest.param([{"start": 1}] * 100, (0,), id="objects"),
         pytest.param([1.5] * 100, (0,), id="fractions"),
         pytest.param("x" * 100, (), id="text"),
-        pytest.param({"0": 1}, (), id="object"),
         pytest.param(1, (), id="number"),
     ],
 )
@@ -411,6 +414,144 @@ def test_wrong_statements_give_one_error(starts: Any, place: tuple[int, ...]) ->
     assert error["loc"] == ("statement_starts", *place)
 
 
+SMALL = 8 * 1024
+FUNCTION = b"def f(): pass"
+
+
+def rejection(content: bytes, source: bytes = FUNCTION) -> ValidationError | InvalidMessageError:
+    """Read an answer that must be rejected and return the reason."""
+    assert len(content) <= MAX_RESPONSE_BYTES
+    with pytest.raises((ValidationError, InvalidMessageError)) as caught:
+        read_report(content, source)
+    assert isinstance(caught.value, ValidationError | InvalidMessageError)
+    return caught.value
+
+
+@pytest.mark.parametrize("size", [SMALL, MAX_RESPONSE_BYTES], ids=["small", "largest"])
+@pytest.mark.parametrize("fault", MALFORMED)
+def test_malformed_answer_gives_only_the_errors_of_one_entry(fault: str, size: int) -> None:
+    """The number of errors decides how much memory a wrong answer needs, so it must not grow."""
+    content = MALFORMED[fault](size)
+    assert size - 250 <= len(content) <= size
+
+    error = rejection(content)
+
+    if isinstance(error, ValidationError):
+        assert error.error_count() <= len(FoundDefinition.model_fields)
+
+
+@pytest.mark.parametrize("field", ["range", "signature", "name", "docstring", "decorators"])
+@pytest.mark.parametrize("position", [[-1, -1], ["x", "x"], [-1], []])
+def test_wrong_position_gives_one_error(field: str, position: list[Any]) -> None:
+    value = [position] if field == "decorators" else position
+
+    error = rejection(dumps(REPORT | {"definitions": [DEFINITION | {field: value}]}))
+
+    assert isinstance(error, ValidationError)
+    assert error.error_count() == 1
+
+
+@pytest.mark.parametrize("name", ["definitions", "imports", "module_names", "decorators"])
+def test_too_many_entries_are_rejected_by_the_model(name: str) -> None:
+    """They are then not all created before the limit for all symbols is checked."""
+    span = [0, 13]
+    entries: dict[str, Any] = {
+        "definitions": DEFINITION,
+        "imports": dict.fromkeys(("parent", "module", "name", "alias")) | {"range": span}
+        | {"level": 0},
+        "module_names": {"kind": "assignment", "conditional": False, "range": span, "name": span},
+        "decorators": span,
+    }  # fmt: skip
+    many = [entries[name]] * (MAX_SYMBOLS + 1)
+    changes = {name: many}
+    if name == "decorators":
+        changes = {"definitions": [DEFINITION | {"decorators": many}]}
+
+    error = rejection(dumps(REPORT | changes))
+
+    assert isinstance(error, ValidationError)
+    (detail,) = error.errors(include_input=False)
+    assert (detail["type"], detail["loc"][-1]) == ("too_long", name)
+
+
+def test_nearly_the_largest_valid_answer_is_accepted() -> None:
+    source = b"f()\n" * 40_000 + (FUNCTION + b"\n") * 9_900
+    content = answer({PYTHON: create_parser(PYTHON)}, b"python\n" + source)
+    assert 0.9 * MAX_RESPONSE_BYTES < len(content) <= MAX_RESPONSE_BYTES
+
+    report = read_report(content, source)
+
+    assert len(report.definitions) == 9_900
+    assert report.statement_starts is not None
+    assert len(report.statement_starts) == 40_000 + 9_900 - 1  # Not the start of the file.
+
+
+WHOLE_REPORT = dumps(correct_report())
+WITH_PROBLEM = report_json("partial", 1, (0, 1, 1, 1))
+
+
+@pytest.mark.parametrize(
+    ("content", "key", "repeated"),
+    [
+        *[(WHOLE_REPORT, f'"{name}":'.encode(), b"[]") for name in ("definitions", "imports")],
+        (WHOLE_REPORT, b'"outcome":', b'"partial"'),
+        (WHOLE_REPORT, b'"outcome":', b'"complete"'),
+        (WHOLE_REPORT, b'"diagnostic_count":', b"0"),
+        (WHOLE_REPORT, b'"statement_starts":', b"null"),
+        (WHOLE_REPORT, b'"is_async":', b"false"),
+        (WHOLE_REPORT, b'"decorators":', b"[]"),
+        (WHOLE_REPORT, b'"level":', b"0"),
+        (WHOLE_REPORT, b'"conditional":', b"true"),
+        (WITH_PROBLEM, b'"code": ', b'"timeout"'),
+        (WITH_PROBLEM, b'"end_line": ', b"1"),
+    ],
+)
+def test_repeated_key_is_rejected(content: bytes, key: bytes, repeated: bytes) -> None:
+    """JSON readers keep the last value, so another reader could understand the answer differently.
+
+    The extra key is the first one here, so the value that counts is still the correct one.
+    """
+    assert read_report(content, SOURCE)
+
+    error = rejection(content.replace(key, key + repeated + b"," + key, 1), SOURCE)
+
+    assert "wrong keys" in str(error)
+
+
+def test_repeated_key_is_found_when_it_is_written_differently() -> None:
+    content = WHOLE_REPORT.replace(b'"outcome":', b'"\\u006futcome":"partial","outcome":')
+    assert json.loads(content) == correct_report()
+
+    assert "wrong keys" in str(rejection(content, SOURCE))
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param(dumps(REPORT | {"outcome": "hunter2"}), id="value"),
+        pytest.param(dumps(REPORT | {"hunter2": 1}), id="key"),
+        pytest.param(dumps(REPORT | {"statement_starts": ["hunter2"]}), id="entry"),
+        pytest.param(dumps(REPORT | {"imports": {"hunter2": 1}}), id="object"),
+        pytest.param(
+            dumps(REPORT | {"definitions": [DEFINITION | {"kind": "hunter2"}]}), id="definition"
+        ),
+        pytest.param(
+            dumps(REPORT | {"definitions": [DEFINITION | {"hunter2": 1}]}), id="key of definition"
+        ),
+        pytest.param(b'{"outcome":hunter2}', id="not json"),
+        pytest.param(dumps(REPORT | {"outcome": "partial", "definitions": [DEFINITION]})
+                     + b"hunter2", id="text after the answer"),
+        pytest.param(dumps(REPORT | {"definitions": [DEFINITION | {"name": [0, 13]}]}),
+                     id="source"),
+    ],
+)  # fmt: skip
+def test_errors_contain_no_answer_and_no_source(content: bytes) -> None:
+    error = rejection(content, b"def hunter2()")
+
+    assert "hunter2" not in repr(error)
+    assert "hunter2" not in "".join(traceback.format_exception(error))
+
+
 def test_limits_are_checked_again() -> None:
     def content(source: bytes, count: int) -> bytes:
         name = {"kind": "assignment", "conditional": False, "range": [0, len(source)]}
@@ -420,8 +561,9 @@ def test_limits_are_checked_again() -> None:
 
     source = b"x = 1"
     assert len(read_report(content(source, MAX_SYMBOLS), source).module_names) == MAX_SYMBOLS
+    report = json.loads(content(source, MAX_SYMBOLS)) | {"definitions": [DEFINITION]}
     with pytest.raises(InvalidMessageError, match="too many symbols"):
-        read_report(content(source, MAX_SYMBOLS + 1), source)
+        read_report(json.dumps(report).encode(), source)
 
     source = b"x" * MAX_NAME_CHARACTERS + b" = 1"
     assert read_report(content(source, 1), source)

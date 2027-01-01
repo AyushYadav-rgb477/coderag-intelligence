@@ -61,7 +61,8 @@ and 12 get the additions below.
 12. Only the syntax tree knows statements, so the parser process sends the first byte of each good
     line. Reading them stops at the first wrong entry and at more than 50,000, so a wrong answer gives
     one error and not one for each entry. Then the application checks that they are in order and
-    start a line of the file. The other lists of the answer do not have this yet. Issue 40 adds it.
+    start a line of the file. The other lists got the first check later, in
+    [ADR 0016](0016-checking-parser-answers.md).
 13. With more than 50,000, or if the complete response would exceed its existing limit of 2 MiB, they
     are left out. All symbols are kept. `ParseReport.statement_starts` is then `None`, and the file is
     split at lines.

@@ -14,6 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from malformed_answers import MALFORMED
 from tree_sitter import Parser
 
 from app.ingestion.file_lock import file_lock
@@ -73,6 +74,8 @@ def answer(parsers: Mapping[ParserLanguage, Parser], request: bytes) -> bytes:
         return report.replace(
             b'"statement_starts":[]', b'"statement_starts":' + WRONG_STATEMENTS[fault]
         )
+    if (name := fault.decode()) in MALFORMED:
+        return MALFORMED[name](MAX_RESPONSE_BYTES)
     if fault in IMPOSSIBLE_REPORTS:
         return (
             b'{"outcome": "partial", "diagnostic_count": 1, "diagnostics": [{"code": "%b", '

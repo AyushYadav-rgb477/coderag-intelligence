@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from malformed_answers import MALFORMED
 
 from app.ingestion.file_lock import FileLockedError, file_lock
 from app.parsers import parser_process
@@ -233,6 +234,45 @@ def test_parser_that_stops_reading_is_stopped(impatient: ParserProcess) -> None:
 )
 def test_wrong_answer_costs_only_one_file(faulty: ParserProcess, fault: str) -> None:
     assert fails_with(faulty, fault) is DiagnosticCode.INVALID_RESPONSE
+
+
+def test_malformed_answers_in_a_row_cost_only_their_files(
+    faulty: ParserProcess, caplog: pytest.LogCaptureFixture
+) -> None:
+    started = []
+    for fault in MALFORMED:
+        faulty.parse(b"", PYTHON)
+        started.append(running(faulty))
+        source = f"# fault: {fault}\npassword = 'hunter2'\n".encode()
+        assert faulty.parse(source, PYTHON) == ParseReport.failed(DiagnosticCode.INVALID_RESPONSE)
+        assert started[-1].returncode is not None
+
+    assert faulty.parse(b"pass\n", PYTHON) == COMPLETE
+    assert running(faulty) not in started
+    message = "The parser process failed (invalid_response) and is replaced."
+    assert [record.getMessage() for record in caplog.records] == [message] * len(MALFORMED)
+
+
+def test_parser_recovers_after_malformed_answers_without_a_good_one_between(
+    faulty: ParserProcess, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each new process then gets the next malformed answer as its first one."""
+    started: list[subprocess.Popen[bytes]] = []
+    real_popen = subprocess.Popen
+
+    def popen(*arguments: Any, **options: Any) -> subprocess.Popen[bytes]:
+        started.append(real_popen(*arguments, **options))
+        return started[-1]
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
+
+    for fault in ("empty definitions", "repeated key", "unknown keys"):
+        report = faulty.parse(f"# fault: {fault}\n".encode(), PYTHON)
+        assert report == ParseReport.failed(DiagnosticCode.INVALID_RESPONSE)
+
+    assert faulty.parse(b"pass\n", PYTHON) == COMPLETE
+    assert running(faulty) is started[-1]
+    assert [process.returncode is not None for process in started] == [True, True, True, False]
 
 
 @pytest.mark.parametrize("fault", ["too large", "answer over the limit"])

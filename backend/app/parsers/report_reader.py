@@ -5,6 +5,7 @@ contain names. They do not prove that the report is right. A wrong position with
 noticed.
 """
 
+import json
 from bisect import bisect_right
 from collections import Counter
 from collections.abc import Iterable, Sequence
@@ -17,10 +18,12 @@ from app.parsers.report import (
     MAX_SYMBOLS,
     Definition,
     DefinitionKind,
+    Diagnostic,
     ImportedName,
     ModuleName,
     ParseOutcome,
     ParseReport,
+    SourceRange,
 )
 from app.parsers.source_lines import SourceLines
 from app.parsers.worker_report import (
@@ -37,6 +40,19 @@ from app.parsers.worker_report import (
 
 NEWLINE = ord("\n")
 
+# The parser process always sends every key of an object, so there are no other combinations.
+KEYS = {
+    frozenset(model.model_fields)
+    for model in (
+        WorkerReport,
+        Diagnostic,
+        SourceRange,
+        FoundDefinition,
+        FoundImport,
+        FoundModuleName,
+    )
+}
+
 
 def read_report(content: bytes, source: bytes) -> ParseReport:
     """Read the answer of the parser process about this file.
@@ -45,6 +61,7 @@ def read_report(content: bytes, source: bytes) -> ParseReport:
         ValidationError: The content is not a report, or the report contradicts itself.
         InvalidMessageError: The report cannot be about this file.
     """
+    _check_keys(content)
     report = WorkerReport.model_validate_json(content)
     if report.outcome is ParseOutcome.FAILED:
         if report.diagnostics[0].code not in LIMIT_CODES:
@@ -76,6 +93,25 @@ def read_report(content: bytes, source: bytes) -> ParseReport:
         module_names=tuple(_module_name(item, source, lines) for item in report.module_names),
         statement_starts=report.statement_starts,
     )
+
+
+def _check_keys(content: bytes) -> None:
+    """Check the keys of every object, and stop at the first wrong one.
+
+    Pydantic ignores a repeated key and gives an error for each unknown one, which can need much
+    memory. It still decides whether the values are right, and whether an object is at its place.
+    """
+
+    def check(pairs: list[tuple[str, object]]) -> None:
+        keys = frozenset(key for key, _ in pairs)
+        _check(len(keys) == len(pairs) and keys in KEYS, "An object has wrong keys.")
+
+    try:
+        # The result is not used. Checked objects become None, so they need no memory.
+        json.loads(content, object_pairs_hook=check)
+    except (ValueError, RecursionError):
+        # The cause is left out, because it contains the answer.
+        raise InvalidMessageError("The answer is not valid JSON.") from None
 
 
 def _check(condition: bool, message: str) -> None:
