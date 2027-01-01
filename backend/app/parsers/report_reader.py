@@ -14,6 +14,7 @@ from app.parsers.protocol import InvalidMessageError
 from app.parsers.report import (
     LIMIT_CODES,
     MAX_NAME_CHARACTERS,
+    MAX_STATEMENT_STARTS,
     MAX_SYMBOLS,
     Definition,
     DefinitionKind,
@@ -35,6 +36,8 @@ from app.parsers.worker_report import (
     read_name,
 )
 
+NEWLINE = ord("\n")
+
 
 def read_report(content: bytes, source: bytes) -> ParseReport:
     """Read the answer of the parser process about this file.
@@ -49,8 +52,11 @@ def read_report(content: bytes, source: bytes) -> ParseReport:
             raise InvalidMessageError("Only the application decides that parsing failed.")
         if report.definitions or report.imports or report.module_names:
             raise InvalidMessageError("A failed file has no symbols.")
+        if report.statement_starts is not None:
+            raise InvalidMessageError("A failed file has no statements.")
     _check(_symbol_count(report) <= MAX_SYMBOLS, "There are too many symbols.")
     _check_structure(report)
+    _check_statement_starts(report.statement_starts, source)
 
     spans = list(_spans(report))
     _check(
@@ -69,12 +75,27 @@ def read_report(content: bytes, source: bytes) -> ParseReport:
         definitions=_definitions(report.definitions, source, lines),
         imports=_imports(report.imports, source, lines),
         module_names=tuple(_module_name(item, source, lines) for item in report.module_names),
+        statement_starts=report.statement_starts,
     )
 
 
 def _check(condition: bool, message: str) -> None:
     if not condition:
         raise InvalidMessageError(message)
+
+
+def _check_statement_starts(starts: Sequence[int] | None, source: bytes) -> None:
+    if starts is None:
+        return
+    _check(len(starts) <= MAX_STATEMENT_STARTS, "There are too many statements.")
+    _check(
+        all(before < after for before, after in pairwise(starts)),
+        "Statements are not in source order.",
+    )
+    _check(
+        all(0 < start < len(source) and source[start - 1] == NEWLINE for start in starts),
+        "A statement does not start on a new line.",
+    )
 
 
 def _symbol_count(report: WorkerReport) -> int:

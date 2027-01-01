@@ -66,7 +66,7 @@ def answer(parsers: Mapping[ParserLanguage, Parser], request: bytes) -> bytes:
         return (
             b'{"outcome": "partial", "diagnostic_count": 1, "diagnostics": [{"code": "%b", '
             b'"range": {"start_byte": %d, "end_byte": %d, "start_line": %d, "end_line": %d}}], '
-            b'"definitions": [], "imports": [], "module_names": []}'
+            b'"definitions": [], "imports": [], "module_names": [], "statement_starts": null}'
         ) % IMPOSSIBLE_REPORTS[fault]
     return real_answer(parsers, request)
 

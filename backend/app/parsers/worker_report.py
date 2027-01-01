@@ -58,6 +58,7 @@ class WorkerReport(ProblemReport):
     definitions: tuple[FoundDefinition, ...]
     imports: tuple[FoundImport, ...]
     module_names: tuple[FoundModuleName, ...]
+    statement_starts: tuple[NonNegativeInt, ...] | None
 
 
 class NameTooLongError(Exception):

@@ -21,6 +21,10 @@ MAX_SYMBOLS = 10_000
 MAX_NAME_CHARACTERS = 1000
 
 
+# Without this, the places of statements can be larger than a complete response of the parser.
+MAX_STATEMENT_STARTS = 50_000
+
+
 class ParserLanguage(StrEnum):
     """Languages that can be parsed. The values are those of ``detect_language``."""
 
@@ -214,11 +218,16 @@ class ParseReport(ProblemReport):
     """The result of parsing one file. Symbols are in source order.
 
     A partial file has the symbols of its usable parts. A failed file has none.
+
+    ``statement_starts`` are the first bytes of lines where large code can be split, in order. See
+    ``find_statement_starts``. It is None if they are not known, because the file failed, has more
+    than ``MAX_STATEMENT_STARTS``, or they did not fit into the response of the parser process.
     """
 
     definitions: tuple[Definition, ...] = ()
     imports: tuple[ImportedName, ...] = ()
     module_names: tuple[ModuleName, ...] = ()
+    statement_starts: tuple[NonNegativeInt, ...] | None = None
 
     @classmethod
     def failed(cls, code: DiagnosticCode) -> Self:

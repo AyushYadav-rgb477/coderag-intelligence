@@ -28,7 +28,9 @@ from app.parsers.report_reader import read_report
 
 PYTHON = ParserLanguage.PYTHON
 FAULTY_WORKER = Path(__file__).with_name("faulty_parser_worker.py")
-COMPLETE = ParseReport(outcome=ParseOutcome.COMPLETE, diagnostics=(), diagnostic_count=0)
+COMPLETE = ParseReport(
+    outcome=ParseOutcome.COMPLETE, diagnostics=(), diagnostic_count=0, statement_starts=()
+)
 
 # The limit of tests that wait for it. It must be long enough to start Python on a busy computer,
 # because it applies to the start too. Other tests use a longer one, which costs them no time.
@@ -255,6 +257,7 @@ def test_symbols_arrive_from_the_process(parser: ParserProcess) -> None:
     assert [item.qualified_name for item in report.definitions] == ["Größe", "Größe.f"]
     assert [item.range.start_line for item in report.definitions] == [2, 3]
     assert [item.module for item in report.imports] == ["os"]
+    assert report.statement_starts == (source.index(b"class"),)
 
 
 def test_printed_text_does_not_disturb_the_answers(faulty: ParserProcess) -> None:

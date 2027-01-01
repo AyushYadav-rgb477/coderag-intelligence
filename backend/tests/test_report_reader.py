@@ -10,6 +10,7 @@ from app.parsers.protocol import InvalidMessageError
 from app.parsers.report import (
     LIMIT_CODES,
     MAX_NAME_CHARACTERS,
+    MAX_STATEMENT_STARTS,
     MAX_SYMBOLS,
     DiagnosticCode,
     ParseReport,
@@ -21,7 +22,12 @@ from app.parsers.worker import answer
 
 Range = tuple[int, int, int, int]
 
-NO_SYMBOLS: dict[str, Any] = {"definitions": [], "imports": [], "module_names": []}
+NO_SYMBOLS: dict[str, Any] = {
+    "definitions": [],
+    "imports": [],
+    "module_names": [],
+    "statement_starts": None,
+}
 
 
 def report_json(outcome: str, count: int, *ranges: Range, code: str = "syntax_error") -> bytes:
@@ -268,6 +274,13 @@ def test_correct_symbols_are_accepted() -> None:
         ("module_names.0.name", at(b"h()"), "name is outside its statement"),
         ("module_names.0.name", at(b"X ="), "no name"),
         ("module_names.1.range", at(b"= Y"), "not in source order"),
+        ("statement_starts", [0], "new line"),
+        ("statement_starts", [1], "new line"),
+        ("statement_starts", [len(SOURCE)], "new line"),
+        ("statement_starts", [-1], "greater than or equal to 0"),
+        ("statement_starts", ["1"], "valid integer"),
+        ("statement_starts", [True], "valid integer"),
+        ("statement_starts", [SOURCE.index(b"\n") + 1] * 2, "not in source order"),
     ],
 )
 def test_wrong_symbols_are_rejected(path: str, value: Any, reason: str) -> None:
@@ -344,6 +357,26 @@ def test_failure_for_a_limit_is_accepted_without_symbols(code: DiagnosticCode) -
     report = failure.model_dump(mode="json") | {"imports": correct_report()["imports"]}
     with pytest.raises(InvalidMessageError, match="no symbols"):
         read_report(json.dumps(report).encode(), SOURCE)
+
+
+def test_failed_file_has_no_statements() -> None:
+    failure = ParseReport.failed(DiagnosticCode.TOO_MANY_SYMBOLS).model_dump(mode="json")
+
+    with pytest.raises(InvalidMessageError, match="no statements"):
+        read_report(json.dumps(failure | {"statement_starts": []}).encode(), SOURCE)
+
+
+def test_limit_of_statements_is_checked_again() -> None:
+    source = b"\n" * (MAX_STATEMENT_STARTS + 2)
+    report = {"outcome": "complete", "diagnostics": [], "diagnostic_count": 0} | NO_SYMBOLS
+
+    def read(count: int) -> ParseReport:
+        starts = list(range(1, count + 1))
+        return read_report(json.dumps(report | {"statement_starts": starts}).encode(), source)
+
+    assert read(MAX_STATEMENT_STARTS).statement_starts is not None
+    with pytest.raises(InvalidMessageError, match="too many statements"):
+        read(MAX_STATEMENT_STARTS + 1)
 
 
 def test_limits_are_checked_again() -> None:
