@@ -1,4 +1,4 @@
-"""Storage of ingestion metadata, and the lock that allows one ingestion for each repository."""
+"""Storage of an indexed commit, and the lock that allows one ingestion for each repository."""
 
 import hashlib
 import logging
@@ -9,45 +9,27 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from psycopg.errors import LockNotAvailable
-from sqlalchemy import (
-    Column,
-    Connection,
-    Engine,
-    LargeBinary,
-    MetaData,
-    Table,
-    delete,
-    exists,
-    func,
-    insert,
-    select,
-    text,
-    tuple_,
-)
+from sqlalchemy import Connection, Engine, delete, exists, func, insert, select, text
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.exc import DataError, OperationalError, SQLAlchemyError
 
-from app.database.models import Commit, File, Repository
+from app.chunking.chunks import CHUNKER_VERSION
+from app.database.batches import BatchWriter
+from app.database.index_rows import index_rows
+from app.database.models import Commit, File, Repository, RepositoryIndex
+from app.database.seen_files import SEEN_FILES
+from app.ingestion.deadline import Deadline
 from app.ingestion.file_filter import SkipReason
+from app.ingestion.file_processing import ProcessedFile
 from app.ingestion.repository_files import IncludedFile, SkippedFile
+from app.parsers.report import DiagnosticCode, ParseOutcome
 
 logger = logging.getLogger(__name__)
 
-BATCH_ROWS = 1000
 DATABASE_ID = """
 (SELECT system_identifier FROM pg_control_system())
     || '/' || (SELECT oid FROM pg_database WHERE datname = current_database())
 """
-
-# The files of the current ingestion. PostgreSQL deletes this table when the transaction ends, and
-# other connections cannot see it. It is not part of the schema, so it needs no migration.
-_SEEN_FILES = Table(
-    "seen_files",
-    MetaData(),
-    Column("path_hash", LargeBinary, primary_key=True),
-    prefixes=["TEMPORARY"],
-    postgresql_on_commit="DROP",
-)
 
 
 class RepositoryBusyError(Exception):
@@ -56,11 +38,39 @@ class RepositoryBusyError(Exception):
 
 @dataclass(slots=True)
 class FileSummary:
-    """Counts of the files that were stored for one commit."""
+    """Counts of what was stored for one commit.
+
+    ``outcomes`` counts the files that a parser supports. ``fallbacks`` counts those of them that
+    could not be parsed and have only plain text chunks, by the reason.
+    """
 
     included: int = 0
     source_bytes: int = 0
     skipped: Counter[SkipReason] = field(default_factory=Counter)
+    outcomes: Counter[ParseOutcome] = field(default_factory=Counter)
+    fallbacks: Counter[DiagnosticCode] = field(default_factory=Counter)
+    diagnostics: int = 0
+    definitions: int = 0
+    imports: int = 0
+    module_names: int = 0
+    chunks: int = 0
+
+    def add(self, item: ProcessedFile | SkippedFile) -> None:
+        if isinstance(item, SkippedFile):
+            self.skipped[item.reason] += 1
+            return
+        self.included += 1
+        self.source_bytes += item.file.size_bytes
+        self.chunks += len(item.chunks)
+        if (report := item.report) is None:
+            return
+        self.outcomes[report.outcome] += 1
+        if report.outcome is ParseOutcome.FAILED:
+            self.fallbacks[report.diagnostics[0].code] += 1
+        self.diagnostics += report.diagnostic_count
+        self.definitions += len(report.definitions)
+        self.imports += len(report.imports)
+        self.module_names += len(report.module_names)
 
 
 @contextmanager
@@ -124,69 +134,62 @@ def store_files(
     connection: Connection,
     url: str,
     commit_sha: str,
-    files: Iterable[IncludedFile | SkippedFile],
+    files: Iterable[ProcessedFile | SkippedFile],
+    *,
     max_batch_bytes: int,
+    target_tokens: int,
+    deadline: Deadline,
 ) -> FileSummary:
-    """Make the stored files of one commit match ``files``, without committing the transaction.
+    """Make ``files`` the index of the repository, without committing the transaction.
+
+    The symbols and chunks of the commit that was indexed before are deleted, also if it is the same
+    one. Until the transaction is committed, other connections still see them.
 
     Rows that exist already keep their IDs: those of the repository, the commit, and every file
-    with the same path. Files that are no longer listed are deleted. Call this once for each
-    transaction.
+    with the same path. Files that are no longer listed are deleted. Older commits keep their
+    files, without symbols and chunks. Call this once for each transaction.
 
-    A batch has at most ``BATCH_ROWS`` rows and ``max_batch_bytes`` of path text. A single longer
-    path gets its own batch.
+    See ``BatchWriter`` for the limits of a batch.
+
+    Raises:
+        IndexingTimeoutError: No time is left.
     """
-    commit_id = _commit_id(connection, _repository_id(connection, url), commit_sha)
-    _SEEN_FILES.create(connection, checkfirst=False)
+    repository_id = _repository_id(connection, url)
+    commit_id = _commit_id(connection, repository_id, commit_sha)
+    SEEN_FILES.create(connection, checkfirst=False)
+
+    deadline.check()
+    # This deletes everything that belongs to the old index.
+    connection.execute(delete(RepositoryIndex).filter_by(repository_id=repository_id))
+    connection.execute(
+        insert(RepositoryIndex).values(
+            repository_id=repository_id,
+            commit_id=commit_id,
+            chunker_version=CHUNKER_VERSION,
+            target_tokens=target_tokens,
+        )
+    )
 
     summary = FileSummary()
-    batch: list[dict[str, Any]] = []
-    batch_bytes = 0
-    for file in files:
-        path_bytes = len(file.path.encode())
-        if batch and (len(batch) == BATCH_ROWS or batch_bytes + path_bytes > max_batch_bytes):
-            _store_batch(connection, batch)
-            batch = []
-            batch_bytes = 0
-        batch.append(_file_row(commit_id, file))
-        batch_bytes += path_bytes
-        if isinstance(file, IncludedFile):
-            summary.included += 1
-            summary.source_bytes += file.size_bytes
+    batch = BatchWriter(connection, commit_id, max_batch_bytes, deadline)
+    for item in files:
+        if isinstance(item, SkippedFile):
+            batch.add_file(_file_row(commit_id, item))
         else:
-            summary.skipped[file.reason] += 1
-    if batch:
-        _store_batch(connection, batch)
+            batch.add_file(_file_row(commit_id, item.file))
+            for table, row in index_rows(commit_id, item):
+                batch.add(table, row)
+        summary.add(item)
+    batch.flush()
+
+    deadline.check()
     connection.execute(
         delete(File).where(
             File.commit_id == commit_id,
-            ~exists().where(_SEEN_FILES.c.path_hash == File.path_hash),
+            ~exists().where(SEEN_FILES.c.path_hash == File.path_hash),
         )
     )
     return summary
-
-
-def _store_batch(connection: Connection, batch: list[dict[str, Any]]) -> None:
-    """Insert new files and update changed ones."""
-    # This also rejects a repeated path. The next statement alone would overwrite the first one.
-    connection.execute(insert(_SEEN_FILES), [{"path_hash": row["path_hash"]} for row in batch])
-
-    statement = postgresql_insert(File)
-    changes = {
-        column.name: statement.excluded[column.name]
-        for column in File.__table__.columns
-        if column.name not in ("id", "commit_id", "path_hash")
-    }
-    stored = tuple_(*(File.__table__.columns[name] for name in changes))
-    connection.execute(
-        statement.on_conflict_do_update(
-            index_elements=[File.commit_id, File.path_hash],
-            set_=changes,
-            # Do not write unchanged rows again, because PostgreSQL would store a new copy of each.
-            where=stored.is_distinct_from(tuple_(*changes.values())),
-        ),
-        batch,
-    )
 
 
 def current_transaction_id(connection: Connection) -> str:
