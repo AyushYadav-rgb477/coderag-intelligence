@@ -99,6 +99,8 @@ MALFORMED: dict[str, Callable[[int], bytes]] = {
     ),
     "deep lists": lambda size: _nested(b"[", b"]", size),
     "deep objects": lambda size: _nested(b'{"range":', b"}", size),
+    # Of all the answers measured for ADR 0016, this one needs the most memory.
+    "lists as outcome": lambda size: _repeat(dumps(REPORT | {"outcome": ["@"]}), b"[[[]]]", size),
     "long text": lambda size: dumps(REPORT | {"outcome": "x" * (size - 200)}),
     "long key": lambda size: WITH_MARK.replace(MARK, b'"' + b"x" * (size - 200) + b'":0'),
     "long number": lambda size: dumps(REPORT | {"diagnostic_count": "@"}).replace(
