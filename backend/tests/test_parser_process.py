@@ -253,6 +253,28 @@ def test_malformed_answers_in_a_row_cost_only_their_files(
     assert [record.getMessage() for record in caplog.records] == [message] * len(MALFORMED)
 
 
+def test_parser_recovers_after_malformed_answers_without_a_good_one_between(
+    faulty: ParserProcess, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each new process then gets the next malformed answer as its first one."""
+    started: list[subprocess.Popen[bytes]] = []
+    real_popen = subprocess.Popen
+
+    def popen(*arguments: Any, **options: Any) -> subprocess.Popen[bytes]:
+        started.append(real_popen(*arguments, **options))
+        return started[-1]
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
+
+    for fault in ("empty definitions", "repeated key", "unknown keys"):
+        report = faulty.parse(f"# fault: {fault}\n".encode(), PYTHON)
+        assert report == ParseReport.failed(DiagnosticCode.INVALID_RESPONSE)
+
+    assert faulty.parse(b"pass\n", PYTHON) == COMPLETE
+    assert running(faulty) is started[-1]
+    assert [process.returncode is not None for process in started] == [True, True, True, False]
+
+
 @pytest.mark.parametrize("fault", ["too large", "answer over the limit"])
 def test_answer_over_the_limit_is_not_read(faulty: ParserProcess, fault: str) -> None:
     assert fails_with(faulty, fault) is DiagnosticCode.RESPONSE_TOO_LARGE

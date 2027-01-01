@@ -440,6 +440,17 @@ def test_malformed_answer_gives_only_the_errors_of_one_entry(fault: str, size: i
         assert error.error_count() <= len(FoundDefinition.model_fields)
 
 
+@pytest.mark.parametrize("field", ["range", "signature", "name", "docstring", "decorators"])
+@pytest.mark.parametrize("position", [[-1, -1], ["x", "x"], [-1], []])
+def test_wrong_position_gives_one_error(field: str, position: list[Any]) -> None:
+    value = [position] if field == "decorators" else position
+
+    error = rejection(dumps(REPORT | {"definitions": [DEFINITION | {field: value}]}))
+
+    assert isinstance(error, ValidationError)
+    assert error.error_count() == 1
+
+
 @pytest.mark.parametrize("name", ["definitions", "imports", "module_names", "decorators"])
 def test_too_many_entries_are_rejected_by_the_model(name: str) -> None:
     """They are then not all created before the limit for all symbols is checked."""
