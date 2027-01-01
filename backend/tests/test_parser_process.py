@@ -15,6 +15,7 @@ from malformed_answers import MALFORMED
 
 from app.ingestion.file_lock import FileLockedError, file_lock
 from app.parsers import parser_process
+from app.parsers.memory_limit import DEFAULT_MEMORY_MB
 from app.parsers.parser_process import ParserProcess, ParserProcessError
 from app.parsers.protocol import HEADER, InvalidMessageError, read_message, write_message
 from app.parsers.report import (
@@ -45,10 +46,11 @@ APPLICATION = """
 import sys, threading, time
 from pathlib import Path
 from app.parsers import parser_process
+from app.parsers.memory_limit import DEFAULT_MEMORY_MB
 from app.parsers.report import ParserLanguage
 worker, lock, timeout, code = sys.argv[1:]
 parser_process.WORKER = (worker, lock)
-parser = parser_process.ParserProcess(float(timeout))
+parser = parser_process.ParserProcess(float(timeout), 512)
 parser.parse(b"", ParserLanguage.PYTHON)
 if code:
     threading.Timer(1, print, ["ready"], {"flush": True}).start()
@@ -61,7 +63,7 @@ time.sleep(60)
 @pytest.fixture(scope="module")
 def parser() -> Iterator[ParserProcess]:
     """The real parser process, shared by the tests that do not break it."""
-    with ParserProcess(PATIENT_SECONDS) as process:
+    with ParserProcess(PATIENT_SECONDS, DEFAULT_MEMORY_MB) as process:
         yield process
 
 
@@ -74,14 +76,14 @@ def lock_path(tmp_path: Path) -> Path:
 @pytest.fixture
 def faulty(monkeypatch: pytest.MonkeyPatch, lock_path: Path) -> Iterator[ParserProcess]:
     monkeypatch.setattr(parser_process, "WORKER", (str(FAULTY_WORKER), str(lock_path)))
-    with ParserProcess(PATIENT_SECONDS) as process:
+    with ParserProcess(PATIENT_SECONDS, DEFAULT_MEMORY_MB) as process:
         yield process
 
 
 @pytest.fixture
 def impatient(faulty: ParserProcess) -> Iterator[ParserProcess]:
     """Like ``faulty``, for tests that reach the time limit."""
-    with ParserProcess(TIMEOUT_SECONDS) as process:
+    with ParserProcess(TIMEOUT_SECONDS, DEFAULT_MEMORY_MB) as process:
         yield process
 
 
@@ -372,7 +374,10 @@ def test_failed_start_is_an_error(monkeypatch: pytest.MonkeyPatch, code: str) ->
 
     monkeypatch.setattr(subprocess, "Popen", popen)
     begin = time.monotonic()
-    with ParserProcess(2) as process, pytest.raises(ParserProcessError, match="did not start"):
+    with (
+        ParserProcess(2, DEFAULT_MEMORY_MB) as process,
+        pytest.raises(ParserProcessError, match="did not start"),
+    ):
         process.parse(b"", PYTHON)
 
     assert time.monotonic() - begin < 4
@@ -383,7 +388,10 @@ def test_missing_program_is_an_error(monkeypatch: pytest.MonkeyPatch, tmp_path: 
     monkeypatch.setattr(sys, "executable", str(tmp_path / "missing"))
     monkeypatch.setattr(sys, "_base_executable", str(tmp_path / "missing"))
 
-    with ParserProcess(2) as process, pytest.raises(ParserProcessError, match="could not be"):
+    with (
+        ParserProcess(2, DEFAULT_MEMORY_MB) as process,
+        pytest.raises(ParserProcessError, match="could not be"),
+    ):
         process.parse(b"", PYTHON)
 
 
@@ -393,7 +401,10 @@ def test_process_gets_no_secrets(monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     monkeypatch.setenv("CODERAG_DATABASE_PASSWORD", "hunter2")
     monkeypatch.setattr(parser_process, "WORKER", ("-c", code))
 
-    with ParserProcess(PATIENT_SECONDS) as process, pytest.raises(ParserProcessError):
+    with (
+        ParserProcess(PATIENT_SECONDS, DEFAULT_MEMORY_MB) as process,
+        pytest.raises(ParserProcessError),
+    ):
         process.parse(b"", PYTHON)
 
     environment = path.read_text(encoding="utf-8")
