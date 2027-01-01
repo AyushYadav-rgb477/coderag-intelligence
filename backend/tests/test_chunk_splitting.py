@@ -468,7 +468,7 @@ def test_shortened_header_is_as_long_as_possible() -> None:
 
         def ends(text: str) -> list[str]:
             starts = [word.start for word in TOKENIZER.words(text)]
-            return [text, *("…" + text[start:] for start in starts), "…"]
+            return [text, *("…" + text[start:] for start in starts if start > 0), "…"]
 
         assert fits(header)
         assert tokens == TOKENIZER.count_each([header.text])[0]

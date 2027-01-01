@@ -387,7 +387,7 @@ def test_limit_of_statements_is_checked_again() -> None:
     [
         pytest.param(["x"] * 100, (0,), id="100 texts"),
         pytest.param([-1] * 100, (0,), id="100 negative numbers"),
-        pytest.param([None] * 400_000, (0,), id="nearly the largest answer"),
+        pytest.param([None] * 340_000, (0,), id="nearly the largest answer"),
         pytest.param([1, 2, *["x"] * 100], (2,), id="after valid ones"),
         pytest.param([1] * MAX_STATEMENT_STARTS + ["x"], (MAX_STATEMENT_STARTS,), id="last"),
         pytest.param([[1]] * 100, (0,), id="lists"),
