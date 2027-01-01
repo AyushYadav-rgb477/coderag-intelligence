@@ -227,6 +227,8 @@ def test_parser_that_stops_reading_is_stopped(impatient: ParserProcess) -> None:
         "own parent",
         "wrong line",
         "wide missing token",
+        "wrong statements",
+        "too many statements",
     ],
 )
 def test_wrong_answer_costs_only_one_file(faulty: ParserProcess, fault: str) -> None:

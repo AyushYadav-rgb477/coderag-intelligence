@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from app.parsers.protocol import InvalidMessageError
+from app.parsers.protocol import MAX_RESPONSE_BYTES, InvalidMessageError
 from app.parsers.report import (
     LIMIT_CODES,
     MAX_NAME_CHARACTERS,
@@ -375,8 +375,40 @@ def test_limit_of_statements_is_checked_again() -> None:
         return read_report(json.dumps(report | {"statement_starts": starts}).encode(), source)
 
     assert read(MAX_STATEMENT_STARTS).statement_starts is not None
-    with pytest.raises(InvalidMessageError, match="too many statements"):
+    # The model itself rejects them, so they are never all copied for the checks that follow.
+    with pytest.raises(ValidationError) as caught:
         read(MAX_STATEMENT_STARTS + 1)
+    (error,) = caught.value.errors(include_input=False)
+    assert (error["type"], error["loc"]) == ("too_long", ("statement_starts",))
+
+
+@pytest.mark.parametrize(
+    ("starts", "place"),
+    [
+        pytest.param(["x"] * 100, (0,), id="100 texts"),
+        pytest.param([-1] * 100, (0,), id="100 negative numbers"),
+        pytest.param([None] * 400_000, (0,), id="nearly the largest answer"),
+        pytest.param([1, 2, *["x"] * 100], (2,), id="after valid ones"),
+        pytest.param([1] * MAX_STATEMENT_STARTS + ["x"], (MAX_STATEMENT_STARTS,), id="last"),
+        pytest.param([[1]] * 100, (0,), id="lists"),
+        pytest.param([{"start": 1}] * 100, (0,), id="objects"),
+        pytest.param([1.5] * 100, (0,), id="fractions"),
+        pytest.param("x" * 100, (), id="text"),
+        pytest.param({"0": 1}, (), id="object"),
+        pytest.param(1, (), id="number"),
+    ],
+)
+def test_wrong_statements_give_one_error(starts: Any, place: tuple[int, ...]) -> None:
+    """One error for each entry would let a wrong answer use much more memory than its own size."""
+    report = correct_report() | {"statement_starts": starts}
+    content = json.dumps(report).encode()
+    assert len(content) <= MAX_RESPONSE_BYTES
+
+    with pytest.raises(ValidationError) as caught:
+        read_report(content, SOURCE)
+
+    (error,) = caught.value.errors(include_input=False)
+    assert error["loc"] == ("statement_starts", *place)
 
 
 def test_limits_are_checked_again() -> None:
