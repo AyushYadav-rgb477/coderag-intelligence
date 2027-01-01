@@ -32,7 +32,8 @@ MAX_NAME_CHARACTERS = 1000
 # Without this, the places of statements can be larger than a complete response of the parser.
 MAX_STATEMENT_STARTS = 50_000
 
-# Reading stops at the first wrong entry, so a wrong answer does not give an error for each one.
+# In every list of an answer, reading stops at the first wrong entry. Otherwise a wrong answer would
+# give an error for each one, and the errors need much more memory than the answer.
 type StatementStarts = Annotated[
     tuple[NonNegativeInt, ...], Field(max_length=MAX_STATEMENT_STARTS), FailFast()
 ]
@@ -82,7 +83,8 @@ FILE_LEVEL_CODES = LIMIT_CODES | {
 
 
 class Model(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+    # Errors do not show their input, because it could hold source text.
+    model_config = ConfigDict(frozen=True, extra="forbid", strict=True, hide_input_in_errors=True)
 
 
 class SourceRange(Model):
@@ -209,7 +211,7 @@ class ProblemReport(Model):
     """
 
     outcome: ParseOutcome
-    diagnostics: tuple[Diagnostic, ...] = Field(max_length=MAX_DIAGNOSTICS)
+    diagnostics: Annotated[tuple[Diagnostic, ...], Field(max_length=MAX_DIAGNOSTICS), FailFast()]
     diagnostic_count: NonNegativeInt
 
     @model_validator(mode="after")
