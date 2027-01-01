@@ -2,6 +2,10 @@
 
 A path or a name can be longer than everything that the model accepts. Then only the header gets
 shorter. The path and the name of the chunk, and its identity, stay complete.
+
+Some characters give no tokens, and a word of any length can be one token. So the complete header
+may also not have more characters than its tokens can stand for. Without this, a hostile path of
+1 MB would be repeated in every chunk.
 """
 
 from bisect import bisect_left
@@ -29,35 +33,35 @@ class HeaderBuilder:
 
     def __init__(self, path: str, max_tokens: int, tokenizer: EmbeddingTokenizer) -> None:
         self._max_tokens = max_tokens
+        self._max_characters = max_tokens * MAX_WORD_CHARACTERS
         self._tokenizer = tokenizer
-        self._path = _Shortener(path, max_tokens, tokenizer)
-        with_symbol = Header("", ELLIPSIS).text.replace(ELLIPSIS, "")
-        self._label_tokens = tokenizer.count_each([Header("", "").text, with_symbol])
+        self._path = _Shortener(path, self._max_characters, tokenizer)
+        # The labels and separators, without and with a symbol.
+        labels = [Header("", "").text, Header("", ELLIPSIS).text.replace(ELLIPSIS, "")]
+        self._label_sizes = list(zip(tokenizer.count_each(labels), map(len, labels), strict=True))
 
     def build(self, symbol: str) -> tuple[Header, int]:
         """Return a header and its tokens. First the path gets shorter, then the symbol."""
-        labels = self._label_tokens[bool(symbol)]
-        name = _Shortener(symbol, self._max_tokens, self._tokenizer)
+        label_tokens, label_characters = self._label_sizes[bool(symbol)]
+        tokens = self._max_tokens - label_tokens
+        characters = self._max_characters - label_characters
+        name = _Shortener(symbol, self._max_characters, self._tokenizer)
         # At least the ellipsis of the path must fit.
-        short_symbol, symbol_tokens = name.shorten(self._max_tokens - labels - 1)
-        path, path_tokens = self._path.shorten(self._max_tokens - labels - symbol_tokens)
-        return Header(path, short_symbol), labels + symbol_tokens + path_tokens
+        short_symbol, symbol_tokens = name.shorten(tokens - 1, characters - len(ELLIPSIS))
+        path, path_tokens = self._path.shorten(
+            tokens - symbol_tokens, characters - len(short_symbol)
+        )
+        return Header(path, short_symbol), label_tokens + symbol_tokens + path_tokens
 
 
 class _Shortener:
-    """Finds the longest end of a text that fits.
+    """Finds the longest end of a text that fits. Only ``max_characters`` of it are tokenized."""
 
-    Some characters give no tokens, and a word of any length can be one token. So the text may also
-    not have more characters than its tokens can stand for. Without this, a hostile path of 1 MB
-    would be repeated in every chunk.
-    """
-
-    def __init__(self, text: str, max_tokens: int, tokenizer: EmbeddingTokenizer) -> None:
+    def __init__(self, text: str, max_characters: int, tokenizer: EmbeddingTokenizer) -> None:
         self._text = text
-        tail_start = max(0, len(text) - max_tokens * MAX_WORD_CHARACTERS)
+        tail_start = max(0, len(text) - max_characters)
         words = list(tokenizer.words(text[tail_start:]))
-        self._is_too_long = tail_start > 0
-        if self._is_too_long:
+        if tail_start > 0:
             del words[:1]  # Its start can be missing.
         self._starts = [tail_start + word.start for word in words]
         # The tokens from each word to the end. They are negative, because bisect needs rising
@@ -67,11 +71,15 @@ class _Shortener:
             self._costs.append(self._costs[-1] + word.tokens)
         self._ends: dict[int, str] = {}
 
-    def shorten(self, max_tokens: int) -> tuple[str, int]:
-        """Return the text, or an ellipsis and its end, and the number of tokens."""
-        if not self._is_too_long and -self._costs[0] <= max_tokens:
+    def shorten(self, max_tokens: int, max_characters: int) -> tuple[str, int]:
+        """Return the text, or an ellipsis and its end, and the number of tokens.
+
+        ``max_characters`` must be less than the characters that were tokenized.
+        """
+        if len(self._text) <= max_characters and -self._costs[0] <= max_tokens:
             return self._text, -self._costs[0]
-        index = bisect_left(self._costs, 1 - max_tokens)
+        first = len(self._text) - max_characters + len(ELLIPSIS)
+        index = max(bisect_left(self._costs, 1 - max_tokens), bisect_left(self._starts, first))
         if index not in self._ends:
             end = self._text[self._starts[index] :] if index < len(self._starts) else ""
             self._ends[index] = ELLIPSIS + end
