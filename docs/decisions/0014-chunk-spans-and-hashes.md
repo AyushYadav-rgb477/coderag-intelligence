@@ -41,8 +41,12 @@ except white space between them and a byte order mark.
 ### Source spans
 
 7. A span is a range of the original file, with its first byte, the byte after its end, and its
-   first and last line. The spans of a chunk are in order, not empty and do not overlap. A citation
-   uses the lines of each span, so it never includes code that was left out.
+   first and last line. The spans of a chunk are in order, not empty and do not overlap.
+   - **The exact text of a citation** comes only from the bytes of each span in the original source.
+     It never includes code that was left out.
+   - **Line numbers** are for navigation, such as a link that opens the file at the right place. They
+     name whole lines, so they can include code outside the span, for example the body of a method
+     that is on the same line as its signature. Never create the text of a citation from them.
 8. A span includes the indentation of its first line. It does not start with blank lines and does
    not end with white space.
 

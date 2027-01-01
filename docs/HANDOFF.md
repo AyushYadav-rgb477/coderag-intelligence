@@ -19,8 +19,8 @@ Replace outdated content here instead of appending a history.
 ## Completed work
 
 - M0 and M1 are complete, and their milestones are closed. See [PROGRESS.md](PROGRESS.md).
-- Created the M2 issues. The approved order is 27, 28, 29, 30, 31, 36, 32. Issues 35 and 38 are
-  separate.
+- Created the M2 issues. The approved order is 27, 28, 29, 30, 31, 36, 32. Issue 40 must
+  also be done before 32. Issues 35 and 38 are separate.
 - Kept file IDs stable when a commit is ingested again, for issue 27.
 - Added the isolated Python parser for issue 28. Nothing uses it yet; issue 32 connects it.
 - Added definitions, imports and module-level names to its report for issue 29.
@@ -40,6 +40,7 @@ them too. In `docs/`: ADR 0014, the status of ADR 0007, their index, `ARCHITECTU
   [ADR 0014](decisions/0014-chunk-spans-and-hashes.md).
 - Functions and classes inside a function have no chunk. `Chunk.definitions` maps them to the chunk
   of the outermost function. Issue 32 must store this mapping.
+- Take the text of a citation from the bytes of the spans. Line numbers are only for navigation.
 - Get the text of a chunk only with `embedding_text`, one chunk at a time. Work for each chunk must
   not include the path, because both can be very large.
 - Parse only through `ParserProcess`, as a context manager. Never import `syntax_tree.py` in the
@@ -179,8 +180,8 @@ Run the [backend checks](../README.md#backend-checks) and
 ## Decisions requiring owner approval
 
 - Review and merge of the issue 30 pull request.
-- An issue for the check of parser answers: a wrong answer can make the application use 4.5 GB. ADR
-  0014 describes it and a possible fix. It should be solved before issue 32.
+- Issue 40: any new limit for the answers of the parser process. A wrong answer can make the
+  application use 4.5 GB, so this must be solved before issue 32. ADR 0014 has the measurement.
 - Issue 36: the memory limit of the parser process, and whether it is also replaced regularly. ADR 0012
   has the measurements and options.
 - Issue 32: the parsing time for a whole repository, and when to stop after repeated parser failures.
