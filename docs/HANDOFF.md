@@ -5,10 +5,10 @@ Replace outdated content here instead of appending a history.
 
 ## Current project state
 
-- **Milestone:** M2, parsing and chunking (fourth issue)
-- **Issue:** [Issue 30, chunks](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/30)
-- **Branch:** `feat/ast-chunking`
-- **Base commit on `main`:** `8ab98184e69070242e474218df8da2d657cff307`
+- **Milestone:** M2, parsing and chunking (fifth issue)
+- **Issue:** [Issue 31, token limit](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/31)
+- **Branch:** `feat/token-aware-chunking`
+- **Base commit on `main`:** `795566a6d449d858abf0f01e3e10bbecfccaa493`
 - **Latest commit and working tree:** run `git log -1` and `git status`
 - **Application code:** backend settings (`backend/app/config.py`), repository URL validation, the
   complete ingestion with its command line (`backend/app/ingestion/`), database tables and
@@ -25,19 +25,29 @@ Replace outdated content here instead of appending a history.
 - Added the isolated Python parser for issue 28. Nothing uses it yet; issue 32 connects it.
 - Added definitions, imports and module-level names to its report for issue 29.
 - Added chunks with source spans, identities and hashes for issue 30.
+- Added the tokenizer, and split chunks that are too large, for issue 31.
 
 ## Modified files
 
-`backend/app/chunking/` (new) and `backend/tests/test_chunking.py` (new). In `backend/app/parsers/`,
-the line numbers moved unchanged from `report_reader.py` to `source_lines.py`, because chunks need
-them too. In `docs/`: ADR 0014, the status of ADR 0007, their index, `ARCHITECTURE.md`,
-`PROGRESS.md` and `HANDOFF.md`.
+In `backend/app/chunking/`: `tokenizer.py`, `limits.py`, `header.py`, `source_text.py`, `splitter.py`
+and `bge_tokenizer/` are new, `chunker.py` and `chunks.py` changed. In `backend/app/parsers/`:
+`statements.py` is new, and the report, its reader and `worker.py` have the statement boundaries.
+Also `config.py`, `.env.example`, `.gitattributes`, the dependencies, tests, and ADR 0015 with the
+documents that refer to it.
 
 ## Implementation decisions
 
-- Chunks are created by `chunk_file`, in the application and without a syntax tree. Increase
+- Chunks are created by `Chunker.chunk_file`, in the application and without a syntax tree. Load the
+  tokenizer once and use one `Chunker` for many files. Increase
   `CHUNKER_VERSION` with every change that gives other chunks, hashes or embedding texts. See
   [ADR 0014](decisions/0014-chunk-spans-and-hashes.md).
+- The chunks of a file also depend on `CODERAG_CHUNK_TARGET_TOKENS`. Issue 32 must store it with the
+  chunker version. 384 is experimental, and M4 evaluates it with the tokenizer of the reranker. See
+  [ADR 0015](decisions/0015-token-limit-and-splitting.md).
+- `ParseReport.statement_starts` is `None` if the places are not known. The file is then split at
+  lines. An empty tuple means that there are none.
+- Never use `Chunk.header` as the path or name. It can be shorter than both.
+- Do not upgrade `tokenizers` to 1.0 before `transformers` allows it.
 - Functions and classes inside a function have no chunk. `Chunk.definitions` maps them to the chunk
   of the outermost function. Issue 32 must store this mapping.
 - Take the text of a citation from the bytes of the spans. Line numbers are only for navigation.
@@ -147,6 +157,8 @@ Run the [backend checks](../README.md#backend-checks) and
 
 - The memory of the parser process is not limited. A 1 MB file used 905 MB in a test. Issue 36 must
   solve this before issue 32 connects the parser to the ingestion.
+- Chunking a hostile file of 1 MB can take 35 seconds in the application, and nothing limits it yet.
+  Issue 32 must consider this with the other time limits.
 - The parser process is no security sandbox. It has the rights of the user.
 - The Python grammar does not know the newest syntax, such as `lazy import`, and an unclosed bracket
   can hide the definition after it.
@@ -179,23 +191,22 @@ Run the [backend checks](../README.md#backend-checks) and
 
 ## Decisions requiring owner approval
 
-- Review and merge of the issue 30 pull request.
+- Review and merge of the issue 31 pull request.
 - Issue 40: any new limit for the answers of the parser process. A wrong answer can make the
   application use 4.5 GB, so this must be solved before issue 32. ADR 0014 has the measurement.
 - Issue 36: the memory limit of the parser process, and whether it is also replaced regularly. ADR 0012
   has the measurements and options.
 - Issue 32: the parsing time for a whole repository, and when to stop after repeated parser failures.
-- Issue 31: how the tokenizer files are provided, after checking their license.
 - Issue 32: whether chunks of older commits are kept.
 - The interface sketch in the original plan shows an Evaluation page, but the task list does
   not include one. It is not in the roadmap unless the owner adds it.
 
 ## Recommended next task
 
-After issue 30 is merged, present a plan for [issue
-31](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/31), the token limit. The plan
-needs the license and revision of the tokenizer, and a decision about how the statement boundaries
-for splitting leave the parser process.
+After issue 31 is merged, present a plan for [issue
+36](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/36), the memory limit of the
+parser process, or for [issue 40](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/40),
+the check of its answers. Both must be done before issue 32.
 
 ## Review requirements
 

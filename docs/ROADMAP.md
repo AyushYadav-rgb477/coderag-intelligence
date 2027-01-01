@@ -125,7 +125,7 @@ Combine semantic and keyword search.
 | M4-T03 | Sparse retrieval | BM25 returns results in the shared result format with repository filtering. | FR-RET-01 |
 | M4-T04 | Dense retrieval | The M3 search is available through the same retriever interface. | FR-RET-04 |
 | M4-T05 | Reciprocal Rank Fusion | Fused rankings match hand-calculated examples, and ties are deterministic. | FR-RET-02 |
-| M4-T06 | Cross-encoder reranking | Reranking can be turned off, and its quality and latency effects are recorded. | FR-RET-03 |
+| M4-T06 | Cross-encoder reranking | Reranking can be turned off, and its quality and latency effects are recorded. The target size of chunks is evaluated with the tokenizer of the reranker. | FR-RET-03 |
 | M4-T07 | Retrieval configuration | Strategy, top-k values and fusion settings are validated configuration. | FR-RET-04 |
 | M4-T08 | Retrieval integration tests | Every strategy runs against a small fixture repository. | FR-RET-02, FR-RET-04 |
 | M4-T09 | **Added:** Retrieval development set and metrics | A small development set and tested Recall@K, Precision@K, MRR and nDCG functions compare the strategies. | FR-EVA-01 |

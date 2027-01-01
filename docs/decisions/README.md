@@ -19,6 +19,7 @@ consequences.
 | [0012](0012-isolated-source-parser.md) | Isolated source parser |
 | [0013](0013-symbols-and-imports.md) | Symbols and imports of Python files |
 | [0014](0014-chunk-spans-and-hashes.md) | Chunk spans and hashes |
+| [0015](0015-token-limit-and-splitting.md) | Token limit and splitting of chunks |
 
 ## Process
 
