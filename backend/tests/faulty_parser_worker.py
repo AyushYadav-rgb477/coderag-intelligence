@@ -32,8 +32,6 @@ IMPOSSIBLE_REPORTS = {
     b"wide missing token": (b"missing_token", 0, 1, 1, 1),
 }
 
-SMALL = 8 * 1024
-
 WRONG_STATEMENTS = {
     b"wrong statements": b"[" + b",".join([b'"x"'] * 400_000) + b"]",
     b"too many statements": json.dumps(list(range(1, 50_002))).encode(),
@@ -77,7 +75,7 @@ def answer(parsers: Mapping[ParserLanguage, Parser], request: bytes) -> bytes:
             b'"statement_starts":[]', b'"statement_starts":' + WRONG_STATEMENTS[fault]
         )
     if (name := fault.decode()) in MALFORMED:
-        return MALFORMED[name](SMALL)
+        return MALFORMED[name](MAX_RESPONSE_BYTES)
     if fault in IMPOSSIBLE_REPORTS:
         return (
             b'{"outcome": "partial", "diagnostic_count": 1, "diagnostics": [{"code": "%b", '

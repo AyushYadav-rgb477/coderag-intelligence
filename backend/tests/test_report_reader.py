@@ -427,11 +427,12 @@ def rejection(content: bytes, source: bytes = FUNCTION) -> ValidationError | Inv
     return caught.value
 
 
+@pytest.mark.parametrize("size", [SMALL, MAX_RESPONSE_BYTES], ids=["small", "largest"])
 @pytest.mark.parametrize("fault", MALFORMED)
-def test_malformed_answer_gives_only_the_errors_of_one_entry(fault: str) -> None:
+def test_malformed_answer_gives_only_the_errors_of_one_entry(fault: str, size: int) -> None:
     """The number of errors decides how much memory a wrong answer needs, so it must not grow."""
-    content = MALFORMED[fault](SMALL)
-    assert SMALL - 250 <= len(content) <= SMALL
+    content = MALFORMED[fault](size)
+    assert size - 250 <= len(content) <= size
 
     error = rejection(content)
 
@@ -460,6 +461,18 @@ def test_too_many_entries_are_rejected_by_the_model(name: str) -> None:
     assert isinstance(error, ValidationError)
     (detail,) = error.errors(include_input=False)
     assert (detail["type"], detail["loc"][-1]) == ("too_long", name)
+
+
+def test_nearly_the_largest_valid_answer_is_accepted() -> None:
+    source = b"f()\n" * 40_000 + (FUNCTION + b"\n") * 9_900
+    content = answer({PYTHON: create_parser(PYTHON)}, b"python\n" + source)
+    assert 0.9 * MAX_RESPONSE_BYTES < len(content) <= MAX_RESPONSE_BYTES
+
+    report = read_report(content, source)
+
+    assert len(report.definitions) == 9_900
+    assert report.statement_starts is not None
+    assert len(report.statement_starts) == 40_000 + 9_900 - 1  # Not the start of the file.
 
 
 WHOLE_REPORT = dumps(correct_report())
