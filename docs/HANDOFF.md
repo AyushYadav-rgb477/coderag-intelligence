@@ -5,10 +5,10 @@ Replace outdated content here instead of appending a history.
 
 ## Current project state
 
-- **Milestone:** M2, parsing and chunking (seventh issue)
-- **Issue:** [Issue 36, memory limit of the parser process](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/36)
-- **Branch:** `feat/parser-memory-limit`
-- **Base commit on `main`:** `f7d4f011a022c22f6e935df97a39bca72a7e0858`
+- **Milestone:** M2, parsing and chunking (last issue)
+- **Issue:** [Issue 32, storing symbols and chunks](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/32)
+- **Branch:** `feat/store-chunks`
+- **Base commit on `main`:** `61491774feed670d6100e5a480a7d6700ba0af88`
 - **Latest commit and working tree:** run `git log -1` and `git status`
 - **Application code:** backend settings (`backend/app/config.py`), repository URL validation, the
   complete ingestion with its command line (`backend/app/ingestion/`), database tables and
@@ -22,18 +22,21 @@ Replace outdated content here instead of appending a history.
 - Created the M2 issues. The approved order is 27, 28, 29, 30, 31, 40, 36, 32.
   Issues 35 and 38 are separate.
 - Kept file IDs stable when a commit is ingested again, for issue 27.
-- Added the isolated Python parser for issue 28. Nothing uses it yet; issue 32 connects it.
+- Added the isolated Python parser for issue 28.
 - Added definitions, imports and module-level names to its report for issue 29.
 - Added chunks with source spans, identities and hashes for issue 30.
 - Added the tokenizer, and split chunks that are too large, for issue 31.
 - Limited the memory for checking wrong answers of the parser process, for issue 40.
 - Added a hard memory limit for the parser process, for issue 36.
+- Connected the parser and the chunker to the ingestion and stored their results, for issue 32.
 
 ## Modified files
 
-In `backend/app/`: `parsers/memory_limit.py` is new, and `parsers/parser_process.py` and `config.py` use
-it. In `backend/tests/`: `test_parser_memory.py` is new. Also `.env.example`, and ADR 0017 with the
-documents that refer to it.
+In `backend/app/database/`: `models.py`, migration `0002`, `batches.py`, `index_rows.py`, `seen_files.py`,
+`ingestion.py`. In `backend/app/ingestion/`: `deadline.py`, `file_processing.py`, `pipeline.py`,
+`repository_files.py`, `__main__.py`. In `backend/tests/`: `test_index_storage.py` is new, and the fixtures
+of the ingestion tests moved to `conftest.py`. Also `config.py`, `.env.example`, the README, and ADR 0018
+with the documents that refer to it.
 
 ## Implementation decisions
 
@@ -41,15 +44,15 @@ documents that refer to it.
   tokenizer once and use one `Chunker` for many files. Increase
   `CHUNKER_VERSION` with every change that gives other chunks, hashes or embedding texts. See
   [ADR 0014](decisions/0014-chunk-spans-and-hashes.md).
-- The chunks of a file also depend on `CODERAG_CHUNK_TARGET_TOKENS`. Issue 32 must store it with the
-  chunker version. 384 is experimental, and M4 evaluates it with the tokenizer of the reranker. See
+- The chunks of a file also depend on `CODERAG_CHUNK_TARGET_TOKENS`. The index stores this
+  value with the chunker version. 384 is experimental, and M4 evaluates it with the tokenizer of the reranker. See
   [ADR 0015](decisions/0015-token-limit-and-splitting.md).
 - `ParseReport.statement_starts` is `None` if the places are not known. The file is then split at
   lines. An empty tuple means that there are none.
 - Never use `Chunk.header` as the path or name. It can be shorter than both.
 - Do not upgrade `tokenizers` to 1.0 before `transformers` allows it.
 - Functions and classes inside a function have no chunk. `Chunk.definitions` maps them to the chunk
-  of the outermost function. Issue 32 must store this mapping.
+  of the outermost function. `chunk_definitions` stores this mapping.
 - Take the text of a citation from the bytes of the spans. Line numbers are only for navigation.
 - Get the text of a chunk only with `embedding_text`, one chunk at a time. Work for each chunk must
   not include the path, because both can be very large.
@@ -80,13 +83,21 @@ documents that refer to it.
   [ADR 0010](decisions/0010-atomic-ingestion-and-recovery.md). Change folders only through
   `RepositoryStorage`, and only while holding its `lock`. Take that file lock before
   `repository_lock`, everywhere. Never delete a `.lock` file.
-- No new time limits were added. A database lock wait uses `CODERAG_DATABASE_CONNECT_TIMEOUT_SECONDS`,
-  and one statement uses `CODERAG_FETCH_TIMEOUT_SECONDS`. Storing files counts towards the reading
-  time limit, because `read_files` includes the time of its caller.
+- Only `repository_indexes` says which commit is indexed. Never conclude it from dates, IDs or existing
+  chunks. A commit without files has a row too. See
+  [ADR 0018](decisions/0018-storing-symbols-and-chunks.md).
+- Only the indexed commit has symbols and chunks. Delete an index only through its row.
+- Write rows of an index only through `BatchWriter`, which limits the rows and text of a batch. A new
+  column with text from the repository belongs into `TEXT_COLUMNS`.
+- In `chunks` and `definitions`, no index except the primary key may start with `file_id`. Otherwise
+  PostgreSQL can check foreign keys very slowly.
+- Everything after the fetch shares one `Deadline`, from `CODERAG_INDEX_TIMEOUT_SECONDS`. Check it before
+  every new step that can take long. A database lock wait uses
+  `CODERAG_DATABASE_CONNECT_TIMEOUT_SECONDS`, and one statement uses `CODERAG_FETCH_TIMEOUT_SECONDS`.
+- A file that fails gets text chunks. `ParserProcessError` and errors of the chunker or the database end
+  the ingestion, and nothing is stored.
 - A file ID belongs to one file of one commit. Never use it to follow code across commits, and never
   put it into a chunk identity or a hash. See [ADR 0011](decisions/0011-stable-file-ids.md).
-- If a file stays but changes, for example from included to skipped, its row keeps its ID. Issue 32
-  must then replace its symbols and chunks itself.
 - Names of temporary folders are short, because Windows limits paths to 260 characters.
 - The database design and its reasons are in [ADR 0009](decisions/0009-database-access-and-migrations.md).
 - `read_files` returns `path_sha256`, calculated from the original path bytes. The ingestion code
@@ -102,8 +113,6 @@ documents that refer to it.
 - Skip reasons are the stable codes in `SkipReason`. They will be stored, so never rename or reuse
   one.
 - Repeated or unsorted paths reject the repository, because Git never creates such a list.
-- Reading files uses `CODERAG_FETCH_TIMEOUT_SECONDS` again as its own time limit. This includes the
-  time the caller spends on each file. The owner approved this on 2026-12-31.
 - One path may have as many bytes as the file size limit. Only the path counts, not Git's details
   before it, and finished and unfinished records get the same check.
 - Files with an unknown language are included and count towards the limits.
@@ -160,14 +169,14 @@ Run the [backend checks](../README.md#backend-checks) and
 
 ## Known limitations and open questions
 
-- The memory limit covers only the parser process. Issue 32 must plan the memory of the application and
-  of all parser processes together before several ingestions run at once. In the worst measured case, one
-  ingestion needs about 790 MB. ADR 0017 has the parts.
+- Nothing limits how many ingestions of different repositories run at once. In the worst measured case, one
+  needs about 790 MB. Ordinary repositories needed below 200 MiB. ADR 0017 and ADR 0018 have the parts.
+- The time limit for indexing cannot interrupt a running step. ADR 0018 lists how long each can take.
 - On Linux, a parser process keeps its highest memory until it ends.
 - A valid file with unusual code near 1 MB can fail at the memory limit.
 - CI runs on Linux only, so run the tests on Windows too when the memory limit changes.
-- Chunking a hostile file of 1 MB can take 35 seconds in the application, and nothing limits it yet.
-  Issue 32 must consider this with the other time limits.
+- Chunking a hostile file of 1 MB can take 35 seconds in the application, and only the time limit for
+  indexing follows it.
 - The parser process is no security sandbox. It has the rights of the user.
 - The Python grammar does not know the newest syntax, such as `lazy import`, and an unclosed bracket
   can hide the definition after it.
@@ -175,7 +184,7 @@ Run the [backend checks](../README.md#backend-checks) and
   example after an unfinished import. ADR 0013 lists the known cases.
 - Kinds of methods come from the names of decorators, so custom decorators are not recognized.
 - Metadata of older commits stays in the database, but only the last ingested commit has its files on
-  the disk.
+  the disk, its symbols and its chunks.
 - The data folder must be on a local disk, and must not be shared by two machines or two databases.
 - If the network to the database fails silently, the client can wait longer than the statement limit,
   because PostgreSQL enforces that limit. This does not affect a local database.
@@ -200,18 +209,15 @@ Run the [backend checks](../README.md#backend-checks) and
 
 ## Decisions requiring owner approval
 
-- Review and merge of the issue 36 pull request.
-- Issue 32: how many ingestions may run at once, and the combined memory for them.
-- Issue 32: the parsing time for a whole repository, and when to stop after repeated parser failures.
-- Issue 32: whether chunks of older commits are kept.
+- Review and merge of the issue 32 pull request, and then closing M2.
+- Before any API can start an ingestion: how many may run at once, and what happens to further requests.
 - The interface sketch in the original plan shows an Evaluation page, but the task list does
   not include one. It is not in the roadmap unless the owner adds it.
 
 ## Recommended next task
 
-After issue 36 is merged, present a plan for [issue
-32](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/32), which connects the parser and
-the chunks to the ingestion. It includes the combined memory and the decisions above.
+After issue 32 is merged, ask the owner to close M2. Then propose the issues of M3, embeddings and the
+vector index. Issues 35 and 38 are separate and still open.
 
 ## Review requirements
 
