@@ -18,7 +18,7 @@ from chunk_helpers import FILE, TOKENIZER, check, chunks, contents, parse, text_
 
 from app.chunking.chunker import Chunker, TokenLimitError
 from app.chunking.chunks import Chunk, ChunkKind, embedding_text
-from app.chunking.header import Header
+from app.chunking.header import Header, HeaderBuilder
 from app.chunking.splitter import SplitPlace
 from app.chunking.tokenizer import (
     TOKENIZER_FILE,
@@ -427,6 +427,55 @@ def test_hostile_path(path: str) -> None:
         (chunk,) = check(source, target, dataclasses.replace(FILE, path=path))
         assert chunk.has_short_header
         assert len(embedding_text(chunk, source)) < 100 * target
+
+
+def test_complete_header_has_a_character_limit() -> None:
+    """A long word is one token, so these headers have few tokens. 32 of them allow 3,200."""
+    source = f"def {'b' * 1000}(): pass\n".encode()
+    path = "a" * 3197 + ".py"
+
+    (chunk,) = chunks(source, dataclasses.replace(FILE, path=path), 64)
+
+    assert len(chunk.header.text) <= 3200
+    assert chunk.header == Header("….py", "b" * 1000)
+    assert chunk.file.path == path
+
+
+@pytest.mark.parametrize("symbol", ["", "b" * 1000])
+def test_header_at_its_character_limit(symbol: str) -> None:
+    source = f"def {symbol}(): pass\n".encode() if symbol else b"x\n"
+    longest = 3200 - len(Header("", symbol).text)
+
+    (chunk,) = check(source, 64, dataclasses.replace(FILE, path="a" * longest))
+    assert len(chunk.header.text) == 3200
+    assert not chunk.has_short_header
+
+    (chunk,) = check(source, 64, dataclasses.replace(FILE, path="a" * (longest + 1)))
+    assert chunk.header == Header("…", symbol)
+
+
+def test_shortened_header_is_as_long_as_possible() -> None:
+    """Compare with trying every word of the path and the symbol."""
+    randomness = random.Random(31)  # noqa: S311 - repeatable, not for security
+    pieces = ["a" * 90, "b" * 300, "/", ".", " " * 50, "\u0301" * 200, "größe", "한" * 40]
+    for _ in range(150):
+        path, symbol = ("".join(randomness.choices(pieces, k=k)) for k in (20, 12))
+        header, tokens = HeaderBuilder(path, 32, TOKENIZER).build(symbol)
+
+        def fits(header: Header) -> bool:
+            count = TOKENIZER.count_each([header.text])[0]
+            return count <= 32 and len(header.text) <= 3200
+
+        def ends(text: str) -> list[str]:
+            starts = [word.start for word in TOKENIZER.words(text)]
+            return [text, *("…" + text[start:] for start in starts), "…"]
+
+        assert fits(header)
+        assert tokens == TOKENIZER.count_each([header.text])[0]
+        symbols = [end for end in ends(symbol) if fits(Header("…", end))]
+        assert header.symbol == max(symbols, key=len)
+        paths = [end for end in ends(path) if fits(Header(end, header.symbol))]
+        assert header.path == max(paths, key=len)
 
 
 # Everything together

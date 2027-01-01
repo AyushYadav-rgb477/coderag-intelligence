@@ -7,7 +7,7 @@ from functools import cache
 from app.chunking.chunker import Chunker
 from app.chunking.chunks import Chunk, ChunkKind, FileVersion, embedding_text
 from app.chunking.limits import MAX_TOKENS
-from app.chunking.tokenizer import EmbeddingTokenizer
+from app.chunking.tokenizer import MAX_WORD_CHARACTERS, EmbeddingTokenizer
 from app.ingestion.repository_url import RepositoryURL
 from app.parsers.report import ParseReport, ParserLanguage, SourceRange
 from app.parsers.report_reader import read_report
@@ -120,6 +120,9 @@ def check(
         assert hashlib.sha256(text.encode()).hexdigest() == chunk.embedding_input_hash
         assert TOKENIZER.count_input(text) == chunk.token_count <= target
         assert chunk.file is file
+        # Half of the target, with the labels and separators.
+        assert TOKENIZER.count_each([chunk.header.text])[0] <= target // 2
+        assert len(chunk.header.text) <= target // 2 * MAX_WORD_CHARACTERS
         if chunk.definitions:
             definition = definitions[chunk.definitions[0]]
             assert chunk.qualified_name == definition.qualified_name
