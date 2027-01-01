@@ -21,8 +21,8 @@ from app.parsers.report import (
     ModuleName,
     ParseOutcome,
     ParseReport,
-    SourceRange,
 )
+from app.parsers.source_lines import SourceLines
 from app.parsers.worker_report import (
     MAX_BYTES_PER_CHARACTER,
     FoundDefinition,
@@ -52,7 +52,11 @@ def read_report(content: bytes, source: bytes) -> ParseReport:
     _check(_symbol_count(report) <= MAX_SYMBOLS, "There are too many symbols.")
     _check_structure(report)
 
-    lines = _Lines(source, _spans(report))
+    spans = list(_spans(report))
+    _check(
+        all(start <= end <= len(source) for start, end in spans), "A range is not inside the file."
+    )
+    lines = SourceLines(source, spans)
     for diagnostic in report.diagnostics:
         position = diagnostic.range
         if position is not None:
@@ -91,39 +95,6 @@ def _spans(report: WorkerReport) -> Iterable[Span]:
             yield definition.docstring
     yield from (item.range for item in report.imports)
     yield from (item.range for item in report.module_names)
-
-
-class _Lines:
-    """Line numbers for a set of ranges. The source is read at most once for all of them.
-
-    A line break belongs to the line that it ends. The end of the file is a valid position.
-    """
-
-    def __init__(self, source: bytes, spans: Iterable[Span]) -> None:
-        offsets: set[int] = set()
-        for span in spans:
-            _check(span[0] <= span[1] <= len(source), "A range is not inside the file.")
-            offsets.update((span[0], self._last_byte(span)))
-        self._lines: dict[int, int] = {}
-        line = 1
-        position = 0
-        for offset in sorted(offsets):
-            line += source.count(b"\n", position, offset)
-            position = offset
-            self._lines[offset] = line
-
-    @staticmethod
-    def _last_byte(span: Span) -> int:
-        """An empty range has no last byte, so its end is on the line where it starts."""
-        return max(span[0], span[1] - 1)
-
-    def range(self, span: Span) -> SourceRange:
-        return SourceRange(
-            start_byte=span[0],
-            end_byte=span[1],
-            start_line=self._lines[span[0]],
-            end_line=self._lines[self._last_byte(span)],
-        )
 
 
 def _is_inside(inner: Span, outer: Span) -> bool:
@@ -257,7 +228,7 @@ def _name(source: bytes, span: Span) -> str:
 
 
 def _definitions(
-    found: Sequence[FoundDefinition], source: bytes, lines: _Lines
+    found: Sequence[FoundDefinition], source: bytes, lines: SourceLines
 ) -> tuple[Definition, ...]:
     """Add names and occurrence numbers.
 
@@ -302,7 +273,7 @@ def _simple_name(source: bytes, span: Span) -> str:
 
 
 def _imports(
-    found: Sequence[FoundImport], source: bytes, lines: _Lines
+    found: Sequence[FoundImport], source: bytes, lines: SourceLines
 ) -> tuple[ImportedName, ...]:
     # Thousands of names can have the same module, and its text in the source can be very long.
     modules = {item.module for item in found if item.module is not None}
@@ -313,7 +284,9 @@ def _imports(
     )
 
 
-def _import(item: FoundImport, module: str | None, source: bytes, lines: _Lines) -> ImportedName:
+def _import(
+    item: FoundImport, module: str | None, source: bytes, lines: SourceLines
+) -> ImportedName:
     alias = None if item.alias is None else _simple_name(source, item.alias)
     name = None if item.name is None else _name(source, item.name)
     _check(module != "*", "A module has no name.")
@@ -328,7 +301,7 @@ def _import(item: FoundImport, module: str | None, source: bytes, lines: _Lines)
     )
 
 
-def _module_name(item: FoundModuleName, source: bytes, lines: _Lines) -> ModuleName:
+def _module_name(item: FoundModuleName, source: bytes, lines: SourceLines) -> ModuleName:
     return ModuleName(
         name=_simple_name(source, item.name),
         kind=item.kind,
