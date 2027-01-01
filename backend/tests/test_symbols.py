@@ -620,10 +620,21 @@ def test_long_decorator_name_is_not_a_symbol_name() -> None:
 
 def test_response_limit_in_the_parser_process(monkeypatch: pytest.MonkeyPatch) -> None:
     source = b"import a\n" * 100
+    complete = analyze(source)
     size = len(answer(PARSERS, b"python\n" + source))
 
     monkeypatch.setattr("app.parsers.worker.MAX_RESPONSE_BYTES", size)
-    assert analyze(source).outcome is ParseOutcome.COMPLETE
+    assert analyze(source) == complete
+    assert complete.statement_starts == tuple(range(9, 900, 9))
+
+    # Without room for the statements, all symbols are still there.
+    monkeypatch.setattr("app.parsers.worker.MAX_RESPONSE_BYTES", size - 1)
+    reduced = analyze(source)
+    assert reduced == complete.model_copy(update={"statement_starts": None})
+
+    size = len(answer(PARSERS, b"python\n" + source))
+    monkeypatch.setattr("app.parsers.worker.MAX_RESPONSE_BYTES", size)
+    assert analyze(source) == reduced
     monkeypatch.setattr("app.parsers.worker.MAX_RESPONSE_BYTES", size - 1)
     assert analyze(source) == ParseReport.failed(DiagnosticCode.RESPONSE_TOO_LARGE)
 

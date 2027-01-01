@@ -1,0 +1,2 @@
+# The public SHA-256 of the tokenizer file, which is not a secret. Only this one place is allowed.
+3458a495b87e770a35eefc11837f4b8fe32fbc06:backend/app/chunking/tokenizer.py:generic-api-key:16

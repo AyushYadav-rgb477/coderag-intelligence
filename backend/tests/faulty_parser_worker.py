@@ -5,6 +5,7 @@ process lives, and the time limit.
 """
 
 import ctypes
+import json
 import os
 import sys
 import time
@@ -28,6 +29,11 @@ fault = b""
 IMPOSSIBLE_REPORTS = {
     b"wrong line": (b"syntax_error", 0, 1, 2, 2),
     b"wide missing token": (b"missing_token", 0, 1, 1, 1),
+}
+
+WRONG_STATEMENTS = {
+    b"wrong statements": b"[" + b",".join([b'"x"'] * 400_000) + b"]",
+    b"too many statements": json.dumps(list(range(1, 50_002))).encode(),
 }
 
 
@@ -62,11 +68,16 @@ def answer(parsers: Mapping[ParserLanguage, Parser], request: bytes) -> bytes:
         return b" " * MAX_RESPONSE_BYTES
     if fault == b"answer over the limit":
         return b" " * (MAX_RESPONSE_BYTES + 1)
+    if fault in WRONG_STATEMENTS:
+        report = real_answer(parsers, b"python\npass")
+        return report.replace(
+            b'"statement_starts":[]', b'"statement_starts":' + WRONG_STATEMENTS[fault]
+        )
     if fault in IMPOSSIBLE_REPORTS:
         return (
             b'{"outcome": "partial", "diagnostic_count": 1, "diagnostics": [{"code": "%b", '
             b'"range": {"start_byte": %d, "end_byte": %d, "start_line": %d, "end_line": %d}}], '
-            b'"definitions": [], "imports": [], "module_names": []}'
+            b'"definitions": [], "imports": [], "module_names": [], "statement_starts": null}'
         ) % IMPOSSIBLE_REPORTS[fault]
     return real_answer(parsers, request)
 

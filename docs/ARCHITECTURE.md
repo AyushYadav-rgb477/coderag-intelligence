@@ -136,6 +136,7 @@ flowchart TD
 - **Chunk:** chunks follow code structure and stay within the embedding model's token limit. See
   [ADR 0007](decisions/0007-chunking-and-identity.md). A chunk can have several source spans. They
   are defined in [ADR 0014](decisions/0014-chunk-spans-and-hashes.md), together with all hashes.
+  Larger code is split as in [ADR 0015](decisions/0015-token-limit-and-splitting.md).
 - **Publish:** a version becomes searchable only after every index passes its checks.
 
 If any step fails, the job records the error and the new version is not published.

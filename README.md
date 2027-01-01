@@ -159,4 +159,5 @@ Run these from `frontend`:
 
 ## License
 
-[MIT](LICENSE). Dependencies, models and indexed repositories keep their own licenses.
+[MIT](LICENSE). Dependencies, models and indexed repositories keep their own licenses. The included
+tokenizer has [its own licenses](backend/app/chunking/bge_tokenizer/README.md).

@@ -13,6 +13,7 @@ from tree_sitter import Parser
 
 from app.parsers.protocol import MAX_RESPONSE_BYTES, READY, read_message, write_message
 from app.parsers.report import Diagnostic, DiagnosticCode, ParseOutcome, ParserLanguage
+from app.parsers.statements import find_statement_starts
 from app.parsers.symbols import SymbolFinder, TooManySymbolsError
 from app.parsers.syntax_tree import create_parser, find_problems
 from app.parsers.worker_report import NameTooLongError, WorkerReport
@@ -66,8 +67,13 @@ def answer(parsers: Mapping[ParserLanguage, Parser], request: bytes) -> bytes:
         definitions=tuple(symbols.definitions),
         imports=tuple(symbols.imports),
         module_names=tuple(symbols.module_names),
+        statement_starts=find_statement_starts(tree, source),
     )
     response = report.model_dump_json().encode()
+    if len(response) > MAX_RESPONSE_BYTES and report.statement_starts is not None:
+        # They only make the splitting of large code better, so do not lose the symbols for them.
+        report = report.model_copy(update={"statement_starts": None})
+        response = report.model_dump_json().encode()
     if len(response) > MAX_RESPONSE_BYTES:
         return _failed(DiagnosticCode.RESPONSE_TOO_LARGE)
     return response
@@ -82,6 +88,7 @@ def _failed(code: DiagnosticCode) -> bytes:
         definitions=(),
         imports=(),
         module_names=(),
+        statement_starts=None,
     )
     return report.model_dump_json().encode()
 

@@ -79,6 +79,23 @@ def test_default_parse_timeout() -> None:
     assert Settings().parse_timeout_seconds == 10
 
 
+def test_target_of_chunks(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert Settings().chunk_target_tokens == 384
+    for value in (64, 512):
+        monkeypatch.setenv("CODERAG_CHUNK_TARGET_TOKENS", str(value))
+        assert Settings().chunk_target_tokens == value
+
+
+@pytest.mark.parametrize("value", ["63", "513", "0", "-1", "many", "384.5"])
+def test_target_outside_the_model_limit_is_rejected(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv("CODERAG_CHUNK_TARGET_TOKENS", value)
+
+    with pytest.raises(ValidationError, match="chunk_target_tokens"):
+        Settings()
+
+
 def test_excluded_files_are_a_json_list(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CODERAG_EXCLUDED_FILES", '["*.secret", "!a.secret"]')
     assert Settings().excluded_files == ("*.secret", "!a.secret")

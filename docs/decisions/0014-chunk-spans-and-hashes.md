@@ -1,6 +1,7 @@
 # ADR 0014: Chunk spans and hashes
 
-- **Status:** Accepted
+- **Status:** Accepted. The chunker version, the fixed part number of point 10 and point 16 for failed
+  files are superseded by [ADR 0015](0015-token-limit-and-splitting.md)
 - **Date:** 2027-01-01
 
 ## Context
