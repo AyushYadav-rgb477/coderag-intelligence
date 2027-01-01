@@ -133,14 +133,15 @@ flowchart TD
   It returns the positions of definitions, imports and module-level names. The application checks
   them and reads the names from the original source. See
   [ADR 0013](decisions/0013-symbols-and-imports.md).
-- **Chunk:** chunks follow code structure and stay within the embedding model's token limit.
-  See [ADR 0007](decisions/0007-chunking-and-identity.md).
+- **Chunk:** chunks follow code structure and stay within the embedding model's token limit. See
+  [ADR 0007](decisions/0007-chunking-and-identity.md). A chunk can have several source spans. They
+  are defined in [ADR 0014](decisions/0014-chunk-spans-and-hashes.md), together with all hashes.
 - **Publish:** a version becomes searchable only after every index passes its checks.
 
 If any step fails, the job records the error and the new version is not published.
 
-The first four steps exist and run from the command line. The parser exists too, but the ingestion
-does not use it yet. The four steps work as one unit:
+The first four steps exist and run from the command line. The parser and the
+chunker exist too, but the ingestion does not use them yet. The four steps work as one unit:
 
 ```mermaid
 flowchart TD

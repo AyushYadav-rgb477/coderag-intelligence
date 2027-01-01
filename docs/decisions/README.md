@@ -18,6 +18,7 @@ consequences.
 | [0011](0011-stable-file-ids.md) | Stable file IDs |
 | [0012](0012-isolated-source-parser.md) | Isolated source parser |
 | [0013](0013-symbols-and-imports.md) | Symbols and imports of Python files |
+| [0014](0014-chunk-spans-and-hashes.md) | Chunk spans and hashes |
 
 ## Process
 
