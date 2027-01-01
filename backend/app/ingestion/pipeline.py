@@ -18,6 +18,7 @@ from app.database.ingestion import (
     store_files,
     was_committed,
 )
+from app.ingestion.deadline import Deadline
 from app.ingestion.repository_fetch import BYTES_PER_MB, fetch_repository
 from app.ingestion.repository_files import read_files
 from app.ingestion.repository_reference import RepositoryReference, parse_reference
@@ -55,6 +56,7 @@ def ingest_repository(
         InvalidRepositoryURLError, InvalidReferenceError: The input is not valid.
         RepositoryBusyError: Another process is ingesting the repository.
         RepositoryFetchError, RepositoryReadError: Fetching or reading failed.
+        IndexingTimeoutError: Indexing took too long.
         RepositoryStorageError: A folder could not be changed.
         IngestionOutcomeUnknownError: It is not known whether the metadata was stored.
         SQLAlchemyError: The database failed, and nothing was stored.
@@ -84,10 +86,11 @@ def _ingest(
 ) -> tuple[str, FileSummary]:
     with storage.staging() as staging:
         fetched = fetch_repository(repository, reference, settings, staging / "repository.git")
+        deadline = Deadline(settings.index_timeout_seconds)
         # Everything from here to the commit is one transaction. An error before the commit undoes
         # it, because the lock ends with a rollback or a closed connection.
         # Closing stops Git after an error. On Windows its folder cannot be deleted while it runs.
-        with closing(read_files(fetched, settings)) as files:
+        with closing(read_files(fetched, settings, deadline)) as files:
             summary = store_files(
                 connection,
                 repository.url,
@@ -96,6 +99,7 @@ def _ingest(
                 # Reuse the limit for one path instead of adding another limit.
                 max_batch_bytes=settings.max_file_mb * BYTES_PER_MB,
             )
+        deadline.check()
         # This also proves that the database connection still exists.
         transaction_id = current_transaction_id(connection)
         storage.replace(fetched.path, fetched.commit_sha, transaction_id)

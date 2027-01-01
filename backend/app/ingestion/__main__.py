@@ -11,6 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.config import Settings
 from app.database.engine import DatabaseConfigurationError, create_database_engine
 from app.database.ingestion import RepositoryBusyError
+from app.ingestion.deadline import IndexingTimeoutError
 from app.ingestion.pipeline import (
     IngestionOutcomeUnknownError,
     IngestionResult,
@@ -28,6 +29,7 @@ OUTCOME_UNKNOWN = 3  # argparse uses 2 for wrong arguments.
 # The messages of these errors are written for users.
 USER_ERRORS = (
     DatabaseConfigurationError,
+    IndexingTimeoutError,
     InvalidReferenceError,
     InvalidRepositoryURLError,
     RepositoryBusyError,

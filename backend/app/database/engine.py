@@ -14,7 +14,7 @@ def create_database_engine(settings: Settings) -> Engine:
 
     Nothing waits without a limit. Connecting, waiting for a free connection and waiting for a lock
     each stop after ``database_connect_timeout_seconds``. One statement stops after
-    ``fetch_timeout_seconds``, the time limit of the other ingestion steps.
+    ``fetch_timeout_seconds``, the time limit for fetching.
 
     Raises:
         DatabaseConfigurationError: No password is set.

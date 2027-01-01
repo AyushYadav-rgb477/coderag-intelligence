@@ -11,10 +11,11 @@ import subprocess
 import threading
 from collections.abc import Generator, Iterator, Sequence
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import IO
 
 from app.config import Settings
+from app.ingestion.deadline import Deadline, IndexingTimeoutError
 from app.ingestion.file_filter import SkipReason, content_skip_reason, path_skip_reason
 from app.ingestion.languages import detect_language
 from app.ingestion.repository_fetch import (
@@ -36,8 +37,8 @@ class RepositoryReadError(Exception):
     """The files could not be read. The message can be shown to users."""
 
 
-class RepositoryReadTimeoutError(RepositoryReadError):
-    """Reading took longer than the time limit."""
+class RepositoryReadTimeoutError(IndexingTimeoutError, RepositoryReadError):
+    """The time limit passed while files were read."""
 
 
 class SourceLimitError(RepositoryReadError):
@@ -46,7 +47,11 @@ class SourceLimitError(RepositoryReadError):
 
 @dataclass(frozen=True, slots=True)
 class IncludedFile:
-    """A source file to index. The size and hashes describe the exact bytes in the commit."""
+    """A source file to index. The size and hashes describe the exact bytes in the commit.
+
+    ``content`` are these bytes. Never collect the files of a commit, because all of them together
+    can need much memory.
+    """
 
     path: str
     path_sha256: str
@@ -54,6 +59,7 @@ class IncludedFile:
     size_bytes: int
     sha256: str
     line_count: int
+    content: bytes = field(repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,7 +84,7 @@ class _Entry:
 
 
 def read_files(
-    repository: FetchedRepository, settings: Settings
+    repository: FetchedRepository, settings: Settings, deadline: Deadline
 ) -> Generator[IncludedFile | SkippedFile]:
     """Yield every file of the commit in the byte order of its path.
 
@@ -86,8 +92,7 @@ def read_files(
     paths. A limit can be exceeded after some files were yielded. Discard them in that case,
     because the repository is rejected as a whole. Close the generator to stop Git early.
 
-    The time limit is ``fetch_timeout_seconds``, counted again from the first file. It includes
-    the time that the caller needs for each file.
+    Reading stops at the deadline, which includes the time that the caller needs for each file.
 
     Raises:
         SourceLimitError: The files exceed a limit for their number or total size.
@@ -97,7 +102,7 @@ def read_files(
     return _read_files(
         repository,
         excluded_files=settings.excluded_files,
-        timeout_seconds=settings.fetch_timeout_seconds,
+        timeout_seconds=deadline.remaining(),
         max_file_bytes=settings.max_file_mb * BYTES_PER_MB,
         max_files=settings.max_included_files,
         max_source_bytes=settings.max_source_mb * BYTES_PER_MB,
@@ -171,6 +176,7 @@ def _read_entry(
         size_bytes=len(content),
         sha256=hashlib.sha256(content).hexdigest(),
         line_count=_count_lines(content),
+        content=content,
     )
 
 
@@ -268,9 +274,7 @@ class _GitReader:
 
     def _check_time(self) -> None:
         if self._expired.is_set():
-            raise RepositoryReadTimeoutError(
-                "Reading the repository's files took longer than the time limit."
-            )
+            raise RepositoryReadTimeoutError
 
     def _expire(self) -> None:
         self._expired.set()

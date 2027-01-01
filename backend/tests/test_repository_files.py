@@ -12,6 +12,7 @@ import pytest
 
 from app.config import SENSITIVE_FILES, Settings
 from app.ingestion import repository_files
+from app.ingestion.deadline import Deadline
 from app.ingestion.file_filter import SkipReason
 from app.ingestion.repository_fetch import FetchedRepository, git_environment
 from app.ingestion.repository_files import (
@@ -127,7 +128,9 @@ def nested(repository: Repository, leaf: str, levels: int) -> str:
 def test_file_is_described_from_its_raw_bytes(repository: Repository) -> None:
     content = b"first = 1\r\nsecond = 2\r\n"
 
-    results = list(read_files(repository.commit_files({b"main.py": content}), Settings()))
+    results = list(
+        read_files(repository.commit_files({b"main.py": content}), Settings(), Deadline(60))
+    )
 
     assert results == [
         IncludedFile(
@@ -137,6 +140,7 @@ def test_file_is_described_from_its_raw_bytes(repository: Repository) -> None:
             23,
             hashlib.sha256(content).hexdigest(),
             2,
+            content,
         )
     ]
 
@@ -295,7 +299,7 @@ def test_empty_commit_has_no_files(repository: Repository) -> None:
 def test_file_size_limit(repository: Repository) -> None:
     commit = repository.commit_files({b"a.txt": b"a" * MB, b"b.txt": b"b" * (MB + 1)})
 
-    exact, larger = read_files(commit, Settings(max_file_mb=1))
+    exact, larger = read_files(commit, Settings(max_file_mb=1), Deadline(60))
 
     assert included(exact).size_bytes == MB
     assert larger == skipped("b.txt", SkipReason.FILE_TOO_LARGE)
@@ -304,31 +308,33 @@ def test_file_size_limit(repository: Repository) -> None:
 def test_file_count_limit_counts_only_included_files(repository: Repository) -> None:
     files = {b".env": b"", b"a.py": b"", b"b.py": b"", b"c.bin": b"\0", b"uv.lock": b""}
     commit = repository.commit_files(files)
-    assert len(list(read_files(commit, Settings(max_included_files=2)))) == 5
+    assert len(list(read_files(commit, Settings(max_included_files=2), Deadline(60)))) == 5
 
     commit = repository.commit_files(files | {b"d.py": b""})
     with pytest.raises(SourceLimitError, match="more than 2 source files"):
-        list(read_files(commit, Settings(max_included_files=2)))
+        list(read_files(commit, Settings(max_included_files=2), Deadline(60)))
 
 
 def test_skipped_file_limit_counts_only_skipped_files(repository: Repository) -> None:
     files = {b"a.py": b"", b"b.bin": b"\0", b"c.py": b"", b"uv.lock": b""}
     commit = repository.commit_files(files)
-    assert len(list(read_files(commit, Settings(max_skipped_files=2)))) == 4
+    assert len(list(read_files(commit, Settings(max_skipped_files=2), Deadline(60)))) == 4
 
     commit = repository.commit_files(files | {b".env": b""})
     with pytest.raises(SourceLimitError, match="more than 2 skipped files"):
-        list(read_files(commit, Settings(max_skipped_files=2)))
+        list(read_files(commit, Settings(max_skipped_files=2), Deadline(60)))
 
 
 def test_default_skipped_file_limit(repository: Repository) -> None:
     blob = repository.blob(b"target")
     entries = [(LINK, b"%05d" % number, blob) for number in range(50_001)]
 
-    results = read_files(repository.commit(repository.tree(*entries[:-1])), Settings())
+    results = read_files(
+        repository.commit(repository.tree(*entries[:-1])), Settings(), Deadline(60)
+    )
     assert sum(1 for _ in results) == 50_000
     with pytest.raises(SourceLimitError, match="more than 50000 skipped files"):
-        for _ in read_files(repository.commit(repository.tree(*entries)), Settings()):
+        for _ in read_files(repository.commit(repository.tree(*entries)), Settings(), Deadline(60)):
             pass
 
 
@@ -337,21 +343,25 @@ def test_default_file_count_limit(repository: Repository) -> None:
     entries = [(FILE, b"%04d.py" % number, blob) for number in range(5001)]
 
     assert len(
-        list(read_files(repository.commit(repository.tree(*entries[:5000])), Settings()))
+        list(
+            read_files(
+                repository.commit(repository.tree(*entries[:5000])), Settings(), Deadline(60)
+            )
+        )
     ) == (5000)
     with pytest.raises(SourceLimitError, match="more than 5000 source files"):
-        list(read_files(repository.commit(repository.tree(*entries)), Settings()))
+        list(read_files(repository.commit(repository.tree(*entries)), Settings(), Deadline(60)))
 
 
 def test_total_size_limit_counts_only_included_files(repository: Repository) -> None:
     half = b"a" * (MB // 2)
     files = {b"a.txt": half, b"b.txt": half, b"c.bin": b"\0" * MB, b"uv.lock": half}
     commit = repository.commit_files(files)
-    assert len(list(read_files(commit, Settings(max_source_mb=1)))) == 4
+    assert len(list(read_files(commit, Settings(max_source_mb=1), Deadline(60)))) == 4
 
     commit = repository.commit_files(files | {b"d.txt": b"a"})
     with pytest.raises(SourceLimitError, match="total size limit"):
-        list(read_files(commit, Settings(max_source_mb=1)))
+        list(read_files(commit, Settings(max_source_mb=1), Deadline(60)))
 
 
 def test_huge_file_list_is_read_lazily(
