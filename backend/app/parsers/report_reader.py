@@ -14,7 +14,6 @@ from app.parsers.protocol import InvalidMessageError
 from app.parsers.report import (
     LIMIT_CODES,
     MAX_NAME_CHARACTERS,
-    MAX_STATEMENT_STARTS,
     MAX_SYMBOLS,
     Definition,
     DefinitionKind,
@@ -87,7 +86,6 @@ def _check(condition: bool, message: str) -> None:
 def _check_statement_starts(starts: Sequence[int] | None, source: bytes) -> None:
     if starts is None:
         return
-    _check(len(starts) <= MAX_STATEMENT_STARTS, "There are too many statements.")
     _check(
         all(before < after for before, after in pairwise(starts)),
         "Statements are not in source order.",

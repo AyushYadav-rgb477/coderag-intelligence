@@ -7,9 +7,17 @@ models reject reports that contradict themselves, because that process handles u
 """
 
 from enum import StrEnum
-from typing import Protocol, Self
+from typing import Annotated, Protocol, Self
 
-from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveInt, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    FailFast,
+    Field,
+    NonNegativeInt,
+    PositiveInt,
+    model_validator,
+)
 
 # A hostile file can have many thousands of problems. Only the first ones are kept.
 MAX_DIAGNOSTICS = 100
@@ -23,6 +31,11 @@ MAX_NAME_CHARACTERS = 1000
 
 # Without this, the places of statements can be larger than a complete response of the parser.
 MAX_STATEMENT_STARTS = 50_000
+
+# Reading stops at the first wrong entry, so a wrong answer does not give an error for each one.
+type StatementStarts = Annotated[
+    tuple[NonNegativeInt, ...], Field(max_length=MAX_STATEMENT_STARTS), FailFast()
+]
 
 
 class ParserLanguage(StrEnum):
@@ -227,7 +240,7 @@ class ParseReport(ProblemReport):
     definitions: tuple[Definition, ...] = ()
     imports: tuple[ImportedName, ...] = ()
     module_names: tuple[ModuleName, ...] = ()
-    statement_starts: tuple[NonNegativeInt, ...] | None = None
+    statement_starts: StatementStarts | None = None
 
     @classmethod
     def failed(cls, code: DiagnosticCode) -> Self:

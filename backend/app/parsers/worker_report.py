@@ -15,6 +15,7 @@ from app.parsers.report import (
     Model,
     ModuleNameKind,
     ProblemReport,
+    StatementStarts,
 )
 
 # The first byte, and the first byte after the end.
@@ -58,7 +59,7 @@ class WorkerReport(ProblemReport):
     definitions: tuple[FoundDefinition, ...]
     imports: tuple[FoundImport, ...]
     module_names: tuple[FoundModuleName, ...]
-    statement_starts: tuple[NonNegativeInt, ...] | None
+    statement_starts: StatementStarts | None
 
 
 class NameTooLongError(Exception):
