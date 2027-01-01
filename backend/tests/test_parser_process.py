@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from malformed_answers import MALFORMED
 
 from app.ingestion.file_lock import FileLockedError, file_lock
 from app.parsers import parser_process
@@ -233,6 +234,23 @@ def test_parser_that_stops_reading_is_stopped(impatient: ParserProcess) -> None:
 )
 def test_wrong_answer_costs_only_one_file(faulty: ParserProcess, fault: str) -> None:
     assert fails_with(faulty, fault) is DiagnosticCode.INVALID_RESPONSE
+
+
+def test_malformed_answers_in_a_row_cost_only_their_files(
+    faulty: ParserProcess, caplog: pytest.LogCaptureFixture
+) -> None:
+    started = []
+    for fault in MALFORMED:
+        faulty.parse(b"", PYTHON)
+        started.append(running(faulty))
+        source = f"# fault: {fault}\npassword = 'hunter2'\n".encode()
+        assert faulty.parse(source, PYTHON) == ParseReport.failed(DiagnosticCode.INVALID_RESPONSE)
+        assert started[-1].returncode is not None
+
+    assert faulty.parse(b"pass\n", PYTHON) == COMPLETE
+    assert running(faulty) not in started
+    message = "The parser process failed (invalid_response) and is replaced."
+    assert [record.getMessage() for record in caplog.records] == [message] * len(MALFORMED)
 
 
 @pytest.mark.parametrize("fault", ["too large", "answer over the limit"])
