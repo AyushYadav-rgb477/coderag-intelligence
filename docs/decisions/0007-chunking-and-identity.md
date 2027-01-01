@@ -1,6 +1,7 @@
 # ADR 0007: Chunking and stable chunk identity
 
-- **Status:** Accepted
+- **Status:** Accepted. The content hash, and point 1 for functions inside other functions, are
+  superseded by [ADR 0014](0014-chunk-spans-and-hashes.md)
 - **Date:** 2026-12-28
 
 ## Context
