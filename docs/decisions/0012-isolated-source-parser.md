@@ -1,7 +1,8 @@
 # ADR 0012: Isolated source parser
 
 - **Status:** Accepted. The 64 KiB of point 6 and the causes of `failed` are superseded by
-  [ADR 0013](0013-symbols-and-imports.md)
+  [ADR 0013](0013-symbols-and-imports.md), and point 7 about the memory limit by
+  [ADR 0017](0017-parser-memory-limit.md)
 - **Date:** 2026-12-31
 
 ## Context

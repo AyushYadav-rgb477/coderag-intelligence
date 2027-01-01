@@ -5,10 +5,10 @@ Replace outdated content here instead of appending a history.
 
 ## Current project state
 
-- **Milestone:** M2, parsing and chunking (sixth issue)
-- **Issue:** [Issue 40, memory for checking parser answers](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/40)
-- **Branch:** `fix/parser-response-memory`
-- **Base commit on `main`:** `12a99dbd38bb6e91c8701fbdc7e6370fc3537eee`
+- **Milestone:** M2, parsing and chunking (seventh issue)
+- **Issue:** [Issue 36, memory limit of the parser process](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/36)
+- **Branch:** `feat/parser-memory-limit`
+- **Base commit on `main`:** `f7d4f011a022c22f6e935df97a39bca72a7e0858`
 - **Latest commit and working tree:** run `git log -1` and `git status`
 - **Application code:** backend settings (`backend/app/config.py`), repository URL validation, the
   complete ingestion with its command line (`backend/app/ingestion/`), database tables and
@@ -27,12 +27,13 @@ Replace outdated content here instead of appending a history.
 - Added chunks with source spans, identities and hashes for issue 30.
 - Added the tokenizer, and split chunks that are too large, for issue 31.
 - Limited the memory for checking wrong answers of the parser process, for issue 40.
+- Added a hard memory limit for the parser process, for issue 36.
 
 ## Modified files
 
-In `backend/app/parsers/`: `report.py`, `worker_report.py` and `report_reader.py`. In
-`backend/tests/`: `malformed_answers.py` is new, and the tests of the report reader and the parser
-process use it. Also ADR 0016 with the documents that refer to it.
+In `backend/app/`: `parsers/memory_limit.py` is new, and `parsers/parser_process.py` and `config.py` use
+it. In `backend/tests/`: `test_parser_memory.py` is new. Also `.env.example`, and ADR 0017 with the
+documents that refer to it.
 
 ## Implementation decisions
 
@@ -55,6 +56,9 @@ process use it. Also ADR 0016 with the documents that refer to it.
 - Parse only through `ParserProcess`, as a context manager. Never import `syntax_tree.py` in the
   application, because a crash in the native code would end it. Only tests do that. See
   [ADR 0012](decisions/0012-isolated-source-parser.md).
+- Every parser process has the limit `CODERAG_PARSER_MEMORY_MB`, and gets no source before the system
+  confirms it. Pass the setting to `ParserProcess`. A file at the limit fails with `parser_crashed`,
+  because this cannot be told from another crash. See [ADR 0017](decisions/0017-parser-memory-limit.md).
 - Anything that needs the syntax tree happens in the parser process, called from `answer` in
   `worker.py`. It sends a `WorkerReport` with positions only. `read_report` in `report_reader.py`
   checks it against the source and creates the `ParseReport` that callers see. To add a field, change
@@ -156,8 +160,12 @@ Run the [backend checks](../README.md#backend-checks) and
 
 ## Known limitations and open questions
 
-- The memory of the parser process is not limited. A 1 MB file used 905 MB in a test. Issue 36 must
-  solve this before issue 32 connects the parser to the ingestion.
+- The memory limit covers only the parser process. Issue 32 must plan the memory of the application and
+  of all parser processes together before several ingestions run at once. In the worst measured case, one
+  ingestion needs about 790 MB. ADR 0017 has the parts.
+- On Linux, a parser process keeps its highest memory until it ends.
+- A valid file with unusual code near 1 MB can fail at the memory limit.
+- CI runs on Linux only, so run the tests on Windows too when the memory limit changes.
 - Chunking a hostile file of 1 MB can take 35 seconds in the application, and nothing limits it yet.
   Issue 32 must consider this with the other time limits.
 - The parser process is no security sandbox. It has the rights of the user.
@@ -192,9 +200,8 @@ Run the [backend checks](../README.md#backend-checks) and
 
 ## Decisions requiring owner approval
 
-- Review and merge of the issue 40 pull request.
-- Issue 36: the memory limit of the parser process, and whether it is also replaced regularly. ADR 0012
-  has the measurements and options.
+- Review and merge of the issue 36 pull request.
+- Issue 32: how many ingestions may run at once, and the combined memory for them.
 - Issue 32: the parsing time for a whole repository, and when to stop after repeated parser failures.
 - Issue 32: whether chunks of older commits are kept.
 - The interface sketch in the original plan shows an Evaluation page, but the task list does
@@ -202,9 +209,9 @@ Run the [backend checks](../README.md#backend-checks) and
 
 ## Recommended next task
 
-After issue 40 is merged, present a plan for [issue
-36](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/36), the memory limit of the
-parser process. It must be done before issue 32, and the limit needs the owner's approval.
+After issue 36 is merged, present a plan for [issue
+32](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/32), which connects the parser and
+the chunks to the ingestion. It includes the combined memory and the decisions above.
 
 ## Review requirements
 
