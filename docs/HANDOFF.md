@@ -32,7 +32,7 @@ Replace outdated content here instead of appending a history.
 In `backend/app/chunking/`: `tokenizer.py`, `limits.py`, `header.py`, `source_text.py`, `splitter.py`
 and `bge_tokenizer/` are new, `chunker.py` and `chunks.py` changed. In `backend/app/parsers/`:
 `statements.py` is new, and the report, its reader and `worker.py` have the statement boundaries.
-Also `config.py`, `.env.example`, `.gitattributes`, the dependencies, tests, and ADR 0015 with the
+Also `.gitleaksignore`, `config.py`, `.env.example`, `.gitattributes`, the dependencies, tests, and ADR 0015 with the
 documents that refer to it.
 
 ## Implementation decisions
@@ -191,7 +191,8 @@ Run the [backend checks](../README.md#backend-checks) and
 
 ## Decisions requiring owner approval
 
-- Review and merge of the issue 31 pull request.
+- Review and merge of the issue 31 pull request. The header limit of its allowed tokens times 100
+  characters, and the exception in `.gitleaksignore` for one public hash, are approved.
 - Issue 40: any new limit for the answers of the parser process. A wrong answer can make the
   application use 4.5 GB, so this must be solved before issue 32. ADR 0014 has the measurement.
 - Issue 36: the memory limit of the parser process, and whether it is also replaced regularly. ADR 0012

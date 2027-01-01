@@ -59,7 +59,9 @@ and 12 get the additions below.
 ### Statement boundaries from the parser process
 
 12. Only the syntax tree knows statements, so the parser process sends the first byte of each good
-    line. The application checks that they are in order and start a line of the file.
+    line. Reading them stops at the first wrong entry and at more than 50,000, so a wrong answer gives
+    one error and not one for each entry. Then the application checks that they are in order and
+    start a line of the file. The other lists of the answer do not have this yet. Issue 40 adds it.
 13. With more than 50,000, or if the complete response would exceed its existing limit of 2 MiB, they
     are left out. All symbols are kept. `ParseReport.statement_starts` is then `None`, and the file is
     split at lines.
@@ -71,10 +73,10 @@ and 12 get the additions below.
 15. This changes only the embedding text. The chunk keeps the complete path and name, and the identity
     uses them. `Chunk.header` has the text that was used, so a shorter one can be recognized. The
     embedding input hash is the hash of the final text.
-16. The header may also not have more characters than its tokens can stand for. That is the allowed
-    tokens times 100, the longest word that the tokenizer knows. It is no new choice, but follows from
-    the two other numbers. Without it, a path of 1 MB with one long word has few tokens, and all
-    chunks of the file would repeat it.
+16. The complete header, with its labels and separators, may also not have more characters than its
+    allowed tokens times 100, the longest word that the tokenizer knows. That is 3,200 characters for a
+    target of 64, and 19,200 for 384. The owner approved this. Without it, a path of 1 MB with one long
+    word has few tokens, and all chunks of the file would repeat it.
 
 ### Files without symbols
 
@@ -106,6 +108,23 @@ their sum.
 - 15 % of the chunks have less than 64 tokens. Most are small functions.
 - No header was shortened. No file had more than 5,204 good places.
 - In a sample, about 0.004 % of the tokens were unknown to the model.
+
+Highest memory for the same files, with a new application and a new parser process for each
+repository. They processed the files one after another, as the ingestion reads them:
+
+| Repository | Application, start | Application, highest | Parser, start | Parser, highest |
+|---|---|---|---|---|
+| Flask | 45 MB | 50 MB | 30 MB | 33 MB |
+| FastAPI | 45 MB | 59 MB | 30 MB | 39 MB |
+| Django | 46 MB | 63 MB | 30 MB | 45 MB |
+| CPython | 45 MB | 72 MB | 30 MB | 53 MB |
+
+- This is the peak working set in Windows, the highest value of four runs, with `ParserProcess`. It includes
+  Python and its packages. "Start" is the value after one tiny file.
+- Two `.py` files of CPython are symbolic links. The ingestion skips them, so they are left out here,
+  but not in the table above. The other files gave the same number of chunks as before.
+- **The chunks of a file were released before the next file.** Keeping or storing them needs more,
+  which issue 32 must measure. Git and the database are not included.
 
 Hostile files of 1 MB, in the application process:
 
