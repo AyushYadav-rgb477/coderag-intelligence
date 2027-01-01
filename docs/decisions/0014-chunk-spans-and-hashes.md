@@ -138,6 +138,7 @@ definitions made the application use 4.5 GB for 16 seconds, because Pydantic col
 No source file can cause this. It needs a parser process that an attacker already controls. It is
 part of the report check from [ADR 0013](0013-symbols-and-imports.md) and not of chunking. In a
 test, stopping at the first error (`FailFast`) reduced it to 49 MB and 0.02 seconds.
+[ADR 0016](0016-checking-parser-answers.md) solves this.
 
 ## Alternatives
 
