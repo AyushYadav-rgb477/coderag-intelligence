@@ -21,7 +21,7 @@ from app.parsers.report import (
 )
 
 # The first byte, and the first byte after the end.
-type Span = tuple[NonNegativeInt, NonNegativeInt]
+type Span = Annotated[tuple[NonNegativeInt, NonNegativeInt], FailFast()]
 
 # Every entry is a symbol, so no list can have more of them than all lists together. The reader
 # still checks the sum.
