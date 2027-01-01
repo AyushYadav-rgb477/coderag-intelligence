@@ -21,6 +21,7 @@ consequences.
 | [0014](0014-chunk-spans-and-hashes.md) | Chunk spans and hashes |
 | [0015](0015-token-limit-and-splitting.md) | Token limit and splitting of chunks |
 | [0016](0016-checking-parser-answers.md) | Checking the answers of the parser process |
+| [0017](0017-parser-memory-limit.md) | Memory limit of the parser process |
 
 ## Process
 

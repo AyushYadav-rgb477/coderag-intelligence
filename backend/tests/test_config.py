@@ -7,6 +7,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.config import PROJECT_ROOT, Settings
+from app.parsers.memory_limit import MAX_MEMORY_MB
 
 ENV_EXAMPLE = PROJECT_ROOT / ".env.example"
 
@@ -54,6 +55,7 @@ def test_invalid_value_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
         "CODERAG_MAX_SOURCE_MB",
         "CODERAG_MAX_SKIPPED_FILES",
         "CODERAG_PARSE_TIMEOUT_SECONDS",
+        "CODERAG_PARSER_MEMORY_MB",
     ],
 )
 @pytest.mark.parametrize("value", ["0", "-1", "many"])
@@ -77,6 +79,23 @@ def test_default_source_limits() -> None:
 
 def test_default_parse_timeout() -> None:
     assert Settings().parse_timeout_seconds == 10
+
+
+def test_memory_of_the_parser(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert Settings().parser_memory_mb == 512
+    for value in (1, MAX_MEMORY_MB):
+        monkeypatch.setenv("CODERAG_PARSER_MEMORY_MB", str(value))
+        assert Settings().parser_memory_mb == value
+
+
+@pytest.mark.parametrize("value", [str(MAX_MEMORY_MB + 1), str(2**64), "9" * 5000, "0.5", "inf"])
+def test_memory_that_could_overflow_is_rejected(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv("CODERAG_PARSER_MEMORY_MB", value)
+
+    with pytest.raises(ValidationError, match="parser_memory_mb"):
+        Settings()
 
 
 def test_target_of_chunks(monkeypatch: pytest.MonkeyPatch) -> None:

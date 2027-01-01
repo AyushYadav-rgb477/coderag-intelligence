@@ -7,6 +7,7 @@ from pydantic import Field, PositiveInt, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.chunking.limits import DEFAULT_TARGET_TOKENS, MAX_TOKENS, MIN_TARGET_TOKENS
+from app.parsers.memory_limit import DEFAULT_MEMORY_MB, MAX_MEMORY_MB
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -64,6 +65,7 @@ class Settings(BaseSettings):
     max_source_mb: PositiveInt = 50
     max_skipped_files: PositiveInt = 50_000
     parse_timeout_seconds: PositiveInt = 10
+    parser_memory_mb: int = Field(DEFAULT_MEMORY_MB, ge=1, le=MAX_MEMORY_MB)
     chunk_target_tokens: int = Field(DEFAULT_TARGET_TOKENS, ge=MIN_TARGET_TOKENS, le=MAX_TOKENS)
     excluded_files: tuple[str, ...] = SENSITIVE_FILES
     database_host: str = "127.0.0.1"

@@ -1,7 +1,8 @@
 """Parsing in a separate process, so that untrusted code cannot take the application down.
 
 Tree-sitter is native code. A crash in it ends its process, and a file can keep it busy for
-minutes. Both must cost only the file that caused it. See ADR 0012.
+minutes or need very much memory. Each must cost only the file that caused it. See ADR 0012, and ADR
+0017 for the memory limit.
 """
 
 import logging
@@ -18,6 +19,7 @@ from typing import IO, Self
 
 from pydantic import ValidationError
 
+from app.parsers.memory_limit import MemoryLimitError, limit_memory, memory_limit_bytes
 from app.parsers.protocol import (
     MAX_RESPONSE_BYTES,
     READY,
@@ -52,10 +54,17 @@ class ParserProcess:
 
     The time limit applies separately to each step: starting the process, parsing one file
     including sending and receiving, and stopping the process.
+
+    The memory limit applies to every process, also to one that replaces another. A process that
+    reaches it crashes, so it cannot be told from another crash.
+
+    Raises:
+        ValueError: The memory limit is not possible.
     """
 
-    def __init__(self, timeout_seconds: float) -> None:
+    def __init__(self, timeout_seconds: float, memory_limit_mb: int) -> None:
         self._timeout_seconds = timeout_seconds
+        self._memory_limit_bytes = memory_limit_bytes(memory_limit_mb)
         self._process: subprocess.Popen[bytes] | None = None
         self._thread: Thread | None = None
         self._last_number = READY
@@ -77,7 +86,8 @@ class ParserProcess:
         A file above a limit fails too, but its parser works as intended and is kept.
 
         Raises:
-            ParserProcessError: The parser process could not be started or stopped.
+            ParserProcessError: The parser process could not be started or stopped, or its memory
+                could not be limited.
         """
         if self._process is not None and self._process.poll() is not None:
             # It ended while it had nothing to do, so this file is not the reason.
@@ -166,13 +176,21 @@ class ParserProcess:
         except OSError as error:
             raise ParserProcessError("The parser process could not be started.") from error
         try:
+            # Before the process gets source code, and even before it has loaded the parser.
+            limit_memory(self._process, self._memory_limit_bytes)
             ready = self._run(lambda _, responses: read_message(responses, max_bytes=0))
             if ready != (READY, b""):
                 raise InvalidMessageError("The first message is not the expected one.")
+        except MemoryLimitError as error:
+            self.close()
+            raise ParserProcessError(
+                "The memory of the parser process could not be limited, so it was stopped."
+            ) from error
         except (EOFError, OSError, InvalidMessageError) as error:  # OSError includes TimeoutError
             self.close()
             raise ParserProcessError(
-                "The parser process did not start correctly. To see the reason, run "
+                "The parser process did not start correctly. Its memory limit may be too low. To "
+                "see other reasons, run "
                 f"'python -m app.parsers.worker {self._timeout_seconds}' in the backend folder."
             ) from error
         except BaseException:

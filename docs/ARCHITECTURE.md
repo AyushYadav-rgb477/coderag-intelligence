@@ -247,7 +247,7 @@ flowchart LR
 | Git runs repository code | Bare repository, no checkout, no submodules, isolated Git configuration and only the HTTPS protocol | SEC-03 |
 | Paths or symbolic links escape the storage folder | Never write repository files by name, and skip symbolic links | SEC-04 |
 | Very large or slow repositories | Limits on size, file count and time, with cleanup | SEC-05 |
-| Hostile source code breaks a parser | File size and time limits, with parsing in its own process. It is not a security sandbox, and its memory is not limited yet | SEC-05 |
+| Hostile source code breaks a parser | File size, time and memory limits, with parsing in its own process. It is not a security sandbox | SEC-05 |
 | Data leaks between repositories | Every search requires a repository scope, checked again when results are loaded | SEC-06 |
 | Instructions hidden in code | Code is marked as data, the LLM has no tools, and the application validates its output | SEC-07 |
 | Harmful content in answers or code | The frontend escapes code and does not render raw HTML | SEC-07 |
