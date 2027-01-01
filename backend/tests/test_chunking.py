@@ -12,81 +12,25 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+from chunk_helpers import BYTE_ORDER_MARK, FILE, check, chunks, contents, parse, text_chunks
 
-from app.chunking.chunker import chunk_file
-from app.chunking.chunks import Chunk, ChunkKind, FileVersion, embedding_text
+from app.chunking.chunks import Chunk, ChunkKind, embedding_text
+from app.chunking.tokenizer import EmbeddingTokenizer
 from app.ingestion.repository_url import RepositoryURL
 from app.parsers.report import (
     MAX_SYMBOLS,
     DiagnosticCode,
     ParseOutcome,
     ParseReport,
-    ParserLanguage,
 )
-from app.parsers.report_reader import read_report
-from app.parsers.syntax_tree import create_parser
-from app.parsers.worker import answer
-
-PARSERS = {ParserLanguage.PYTHON: create_parser(ParserLanguage.PYTHON)}
-FILE = FileVersion(RepositoryURL("owner", "name"), "src/größe.py", "a" * 40)
-BYTE_ORDER_MARK = b"\xef\xbb\xbf"
-
-
-def parse(source: bytes) -> ParseReport:
-    return read_report(answer(PARSERS, b"python\n" + source), source)
-
-
-def chunks(source: bytes, file: FileVersion = FILE) -> tuple[Chunk, ...]:
-    return chunk_file(file, source, parse(source))
 
 
 def by_name(source: bytes) -> dict[tuple[str, int], Chunk]:
     return {(chunk.qualified_name, chunk.occurrence): chunk for chunk in chunks(source)}
 
 
-def parts(chunk: Chunk, source: bytes) -> list[bytes]:
-    return [source[span.start_byte : span.end_byte] for span in chunk.spans]
-
-
 def texts(source: bytes) -> list[tuple[ChunkKind, str, list[bytes]]]:
-    return [(item.kind, item.qualified_name, parts(item, source)) for item in chunks(source)]
-
-
-def check(source: bytes) -> tuple[Chunk, ...]:
-    """Check what must be true for the chunks of every file, and return them."""
-    report = parse(source)
-    result = chunk_file(FILE, source, report)
-    covered = bytearray(len(source))
-    for chunk in result:
-        previous = 0
-        for span, content in zip(chunk.spans, parts(chunk, source), strict=True):
-            assert previous <= span.start_byte < span.end_byte
-            previous = span.end_byte
-            assert content.strip(b" \t\f\r\n")
-            assert content.rstrip(b" \t\f\r\n") == content
-            assert span.start_line == source.count(b"\n", 0, span.start_byte) + 1
-            assert span.end_line == source.count(b"\n", 0, span.end_byte) + 1
-            covered[span.start_byte : span.end_byte] = b"\1" * len(content)
-        text = embedding_text(chunk, source).encode()
-        assert hashlib.sha256(text).hexdigest() == chunk.embedding_input_hash
-        if chunk.definitions:
-            definition = report.definitions[chunk.definitions[0]]
-            assert chunk.qualified_name == definition.qualified_name
-            assert chunk.occurrence == definition.occurrence
-            for index in chunk.definitions[1:]:
-                nested = report.definitions[index]
-                assert nested.qualified_name.startswith(chunk.qualified_name + ".<locals>.")
-                assert chunk.spans[0].end_byte >= nested.signature.end_byte
-
-    start = len(BYTE_ORDER_MARK) if source.startswith(BYTE_ORDER_MARK) else 0
-    missing = bytes(
-        byte for byte, seen in zip(source[start:], covered[start:], strict=True) if not seen
-    )
-    assert missing.strip(b" \t\f\r\n") == b""
-    members = [index for chunk in result for index in chunk.definitions]
-    assert sorted(members) == list(range(len(report.definitions)))
-    assert len({chunk.identity for chunk in result}) == len(result)
-    return result
+    return [(item.kind, item.qualified_name, contents(item, source)) for item in chunks(source)]
 
 
 def test_kinds_and_places_of_chunks() -> None:
@@ -226,15 +170,15 @@ class A:
 """
     result = check(source)
 
-    assert parts(result[0], source) == [
+    assert contents(result[0], source) == [
         b"class A:\n    def f(self):",
         b'    def g(self, a={1: 2}, b=lambda: 0) -> "x:y":',
         b"    async def h(self):",
         b"    z = 1",
     ]
-    assert parts(result[1], source) == [b"    def f(self): return {1: 2}"]
-    assert parts(result[3], source) == [b"    async def h(self): ...; x = 1"]
-    assert b"# comment" in parts(result[2], source)[0]
+    assert contents(result[1], source) == [b"    def f(self): return {1: 2}"]
+    assert contents(result[3], source) == [b"    async def h(self): ...; x = 1"]
+    assert b"# comment" in contents(result[2], source)[0]
 
 
 def test_hashes_have_the_documented_values() -> None:
@@ -257,7 +201,7 @@ def test_hashes_have_the_documented_values() -> None:
     identity = hashlib.sha256(framed(*fields)).hexdigest()
     text = "File: src/größe.py\nSymbol: A\n\nclass A:\n    def f(self):\n    x = '\\xff'"
 
-    assert parts(chunk, source) == list(spans)
+    assert contents(chunk, source) == list(spans)
     assert embedding_text(chunk, source) == text
     assert (
         chunk.content_hash
@@ -366,10 +310,10 @@ def test_line_endings_do_not_need_a_new_embedding() -> None:
         assert new.identity == old.identity
         assert new.embedding_input_hash == old.embedding_input_hash
         # The content hash describes the exact bytes.
-        several_lines = any(b"\n" in part for part in parts(old, source))
+        several_lines = any(b"\n" in part for part in contents(old, source))
         assert (new.content_hash != old.content_hash) == several_lines
     assert embedding_text(after[-1], windows) == embedding_text(before[-1], source)
-    assert parts(after[-1], windows) == [b"def k():\r\n    '''a\r\n    b'''  \r\n    # end"]
+    assert contents(after[-1], windows) == [b"def k():\r\n    '''a\r\n    b'''  \r\n    # end"]
 
 
 def test_other_line_endings_are_kept() -> None:
@@ -429,13 +373,22 @@ def test_broken_code_stays_in_a_chunk() -> None:
     result = check(source)
 
     assert parse(source).outcome is ParseOutcome.PARTIAL
-    assert b"x = = 1" in parts(result[0], source)[0]
+    assert b"x = = 1" in contents(result[0], source)[0]
     assert [item.qualified_name for item in result] == ["", "f", "A", "A.g"]
 
 
-def test_file_without_symbols_because_of_a_failure_is_rejected() -> None:
-    with pytest.raises(ValueError, match="could not be parsed"):
-        chunk_file(FILE, b"x = 1", ParseReport.failed(DiagnosticCode.TIMEOUT))
+def test_files_without_known_symbols_are_plain_text() -> None:
+    source = BYTE_ORDER_MARK + b"\n  def f(): pass\n\n# end \n"
+
+    failed = check(source, report=ParseReport.failed(DiagnosticCode.TIMEOUT))
+
+    assert failed == text_chunks(source) == check(source, is_text=True)
+    (chunk,) = failed
+    assert (chunk.kind, chunk.qualified_name, chunk.definitions) == (ChunkKind.TEXT, "", ())
+    assert contents(chunk, source) == [b"  def f(): pass\n\n# end"]
+    assert embedding_text(chunk, source).startswith("File: src/größe.py\n\n  def")
+    assert chunk.identity != chunks(source)[0].identity
+    assert text_chunks(b" \n") == ()
 
 
 @pytest.mark.parametrize("module", [ast, dataclasses, enum, inspect, typing])
@@ -459,7 +412,7 @@ def test_random_code() -> None:
         result = check(b"".join(choice.choices(pieces, k=choice.randrange(1, 40))))
         kinds.update(chunk.kind for chunk in result)
         several_spans += sum(len(chunk.spans) > 1 for chunk in result)
-    assert min(kinds[kind] for kind in ChunkKind) > 100
+    assert min(kinds[kind] for kind in ChunkKind if kind is not ChunkKind.TEXT) > 100
     assert several_spans > 100
 
 
@@ -469,11 +422,12 @@ def test_most_symbols() -> None:
     nested = b"def f():\n" + method * (MAX_SYMBOLS - 1)
 
     result = chunks(source)
-    assert len(result) == MAX_SYMBOLS
-    assert len(result[0].spans) == MAX_SYMBOLS - 1
+    class_parts = [chunk for chunk in result if chunk.kind is ChunkKind.CLASS]
+    assert len(result) - len(class_parts) == MAX_SYMBOLS - 1
+    assert sum(len(chunk.spans) for chunk in class_parts) == MAX_SYMBOLS - 1
     assert result[-1].occurrence == MAX_SYMBOLS - 1
-    (chunk,) = chunks(nested)
-    assert len(chunk.definitions) == MAX_SYMBOLS
+    members = [index for chunk in chunks(nested) for index in chunk.definitions[1:]]
+    assert members == list(range(1, MAX_SYMBOLS))
 
 
 def test_deep_nesting() -> None:
@@ -481,27 +435,28 @@ def test_deep_nesting() -> None:
         depth = 90
         lines = [b" " * level + word for level in range(depth)]
         result = check(b"\n".join(lines) + b"\n" + b" " * depth + b"pass\n")
-        assert len(result) == (depth if word.startswith(b"class") else 1)
+        assert len({chunk.identity for chunk in result if chunk.part == 1}) == (
+            depth if word.startswith(b"class") else 1
+        )
     brackets = b"def f():\n    return " + b"[" * 20_000 + b"]" * 20_000
-    assert len(check(brackets)) == 1
+    assert len(check(brackets)) > 70
 
 
 def test_long_path_is_processed_only_once(monkeypatch: pytest.MonkeyPatch) -> None:
     """Otherwise a path of 1 MB and 10,000 chunks would mean hashing 20 GB."""
+    file = dataclasses.replace(FILE, path="a/" * 500_000)
+    used = 0
+    count_input = EmbeddingTokenizer.count_input
 
-    class CountedPath(str):
-        __slots__ = ()
-        encoded = 0
+    def counted(self: EmbeddingTokenizer, text: str) -> int:
+        nonlocal used
+        used += len(text)
+        return count_input(self, text)
 
-        def encode(self, encoding: str = "utf-8", errors: str = "strict") -> bytes:
-            CountedPath.encoded += 1
-            return super().encode(encoding, errors)
+    monkeypatch.setattr(EmbeddingTokenizer, "count_input", counted)
 
-        def __format__(self, format_spec: str) -> str:
-            CountedPath.encoded += 1
-            return str(self)
+    result = chunks(b"def f(): 0\n" * 1000, file)
 
-    file = dataclasses.replace(FILE, path=CountedPath("a" * 1_000_000))
-
-    assert len(chunks(b"def f(): 0\n" * 1000, file)) == 1000
-    assert CountedPath.encoded == 2
+    assert len(result) == 1000
+    assert used < 1_000_000
+    assert all(chunk.file.path is file.path for chunk in result)
