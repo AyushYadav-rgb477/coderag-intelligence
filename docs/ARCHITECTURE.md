@@ -299,7 +299,7 @@ flowchart LR
 | Data leaks between repositories | Every search requires a repository scope, checked again when results are loaded | SEC-06 |
 | Instructions hidden in code | Code is marked as data, the LLM has no tools, and the application validates its output | SEC-07 |
 | Harmful content in answers or code | The frontend escapes code and does not render raw HTML | SEC-07 |
-| A changed model file, or code inside a model | A fixed list of files with their SHA-256, only `safetensors` weights, no links and no code from the model's repository | FR-IDX-01 |
+| A changed model file, or code inside a model | A fixed list of files with their SHA-256, only `safetensors` weights, no links in the model's folder or above it, and no code from the model's repository | FR-IDX-01 |
 | Slow or failing providers | Timeouts and bounded retries | SEC-08 |
 | Secrets in logs or commits | Environment variables, redaction and ignored `.env` files | SEC-01 |
 

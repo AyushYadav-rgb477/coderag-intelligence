@@ -41,6 +41,8 @@ that refer to it.
   `sentence_transformer.py`. A test checks that the ingestion does not load them.
 - Only `python -m app.embeddings download` may download model files. A new revision needs new entries in
   `BGE_SMALL` and the steps in `chunking/bge_tokenizer/README.md`.
+- Call `reject_links` before creating, locking, reading or deleting anything below `models`. A linked
+  folder above the model once let a repair delete files outside the data directory.
 - Tests use `FakeEmbeddingModel`. Tests marked `real_model` are skipped without the model, also in CI.
   Run them locally and report the result after every change to the model, its packages or the tokenizer.
 - PyTorch comes from its index for CPU builds. Never add GPU packages to the lockfile.

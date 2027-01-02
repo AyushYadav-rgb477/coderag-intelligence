@@ -33,6 +33,10 @@ gives the same tokens.
    folder, a symbolic link and a Windows junction are errors, even if the content behind a link is right.
    So the only weights are `model.safetensors`, a format that holds only numbers, and there is no code.
    Remote code is switched off as well.
+   The folders above it, `models` and `bge-small-en-v1.5`, and the lock file must not be links either.
+   Otherwise the model would be outside the data directory, and a repair would delete the files of someone
+   else. The command stops before it creates, locks or deletes anything, and the user has to remove the
+   link. The data directory itself may be a link, because the user chose it.
 
 ### Download
 
@@ -41,7 +45,8 @@ gives the same tokens.
    step. So an interrupted download never looks complete.
 8. Running the command again keeps files that are right, deletes everything else in the folder and fetches
    what is missing. This also repairs a damaged model. A file that was not finished starts again, because
-   `huggingface-hub` 2.9.0 continues a file only within one run.
+   `huggingface-hub` 2.9.0 continues a file only within one run. The cleanup reads and deletes one entry at
+   a time, so its memory does not depend on the number of files. It never follows links.
 9. Everything together may take 900 seconds. The download has a process of its own, which is killed then,
    because a call of the library cannot be interrupted. It also ends if the command itself is killed.
    Without new data, one attempt ends after 10 seconds, the default of the library.
@@ -140,6 +145,12 @@ The first real download was stopped after 110 seconds by another time limit. The
 because the weights were complete already. In a copy of the model with a changed `config.json` and an added
 Python file, the command replaced the first and deleted the second.
 
+### Cleanup
+
+Peak memory of Python for deleting unexpected empty files, half of them in a folder. Reading all names first
+needed 509 KiB for 2,000 files and 5,077 KiB for 20,000. Reading them one by one needed 410 KiB for both, in
+about the same time.
+
 ## Alternatives
 
 - **Only `transformers`, without Sentence Transformers:** saves about 47 MB of downloads, but we would write
@@ -160,7 +171,9 @@ Python file, the command replaced the first and deleted the second.
 - CI installs about 1.1 GB more, although it does not use PyTorch for its tests. It is needed for type checks.
 - CI cannot notice a problem that only the real model has.
 - The checks protect against wrong, damaged and unexpected files. They do not stop a program that runs with
-  the rights of the user and changes a file between the check and loading.
+  the rights of the user and changes a file, or adds a link, between a check and the next step.
+- Callers of `EmbeddingModel` need to handle only `EmbeddingError` for a missing or damaged model, because
+  `ModelFilesError` is one.
 - A program that has loaded the model keeps using it while the command repairs the files. This worked on
   Windows with a damaged settings file.
 - New versions of these packages can change vectors without a new revision of the model. Issue 48 must decide
