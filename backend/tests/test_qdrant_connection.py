@@ -151,7 +151,9 @@ def test_connecting_stops_after_the_limit(monkeypatch: pytest.MonkeyPatch) -> No
     with pytest.raises(VectorStoreTimeoutError):
         check_server(client)
 
-    assert limits == [1]
+    # A little time has passed since the request started.
+    assert len(limits) == 1
+    assert 0.9 < limits[0] <= 1
     client.close()
 
 
