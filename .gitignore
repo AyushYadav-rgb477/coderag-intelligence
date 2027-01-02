@@ -32,6 +32,9 @@ npm-debug.log*
 # Anchored to the root so source packages with similar names stay tracked.
 /.data/
 
+# Model weights, in case they are ever outside the data folder
+*.safetensors
+
 # Logs
 *.log
 
