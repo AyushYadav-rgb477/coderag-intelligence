@@ -4,6 +4,7 @@ PyTorch needs seconds to import and hundreds of megabytes of memory. It is impor
 first text is embedded, so commands that need no vectors stay fast.
 """
 
+from collections.abc import Sequence
 from pathlib import Path
 from threading import Lock
 from typing import TYPE_CHECKING
@@ -34,12 +35,22 @@ class SentenceTransformerModel(EmbeddingModel):
         """The name and the exact revision of the model."""
         return EmbeddingVersion(BGE_SMALL.name, BGE_SMALL.revision)
 
-    def _encode(self, text: str) -> Vector:
+    def _prepare(self) -> None:
         with self._lock:
-            if self._loaded is None:
-                self._loaded = self._load()
-            values = self._loaded.encode(text, show_progress_bar=False, convert_to_numpy=True)
-        return tuple(values.tolist())
+            self._model()
+
+    def _encode(self, texts: Sequence[str]) -> list[Vector]:
+        with self._lock:
+            values = self._model().encode(
+                list(texts), batch_size=len(texts), show_progress_bar=False, convert_to_numpy=True
+            )
+        return [tuple(vector) for vector in values.tolist()]
+
+    def _model(self) -> "SentenceTransformer":
+        """Return the loaded model. The caller must hold the lock."""
+        if self._loaded is None:
+            self._loaded = self._load()
+        return self._loaded
 
     def _load(self) -> "SentenceTransformer":
         """Load the model from checked files, without a network.

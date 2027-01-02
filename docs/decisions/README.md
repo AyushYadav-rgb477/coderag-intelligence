@@ -24,6 +24,8 @@ consequences.
 | [0017](0017-parser-memory-limit.md) | Memory limit of the parser process |
 | [0018](0018-storing-symbols-and-chunks.md) | Storing symbols and chunks |
 | [0019](0019-loading-the-embedding-model.md) | Loading the embedding model |
+| [0020](0020-embedding-in-batches.md) | Embedding in batches |
+| [0021](0021-publishing-vectors.md) | Publishing vectors with the index. Only proposed |
 
 ## Process
 
@@ -31,6 +33,6 @@ consequences.
    technology. Use the next free number.
 2. Use these headings: Context, Decision, Alternatives, Consequences.
 3. The owner accepts a record by approving the pull request that adds it. The status **Accepted**
-   on `main` means that this has happened.
+   on `main` means that this has happened. **Proposed** means that it is still open.
 4. Do not rewrite an accepted decision. Add a new record and change the old status to
    **Superseded by** with a link. Corrections that keep the meaning are fine.

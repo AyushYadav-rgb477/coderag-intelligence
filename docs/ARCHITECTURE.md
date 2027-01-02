@@ -183,8 +183,10 @@ flowchart TD
   are defined in [ADR 0014](decisions/0014-chunk-spans-and-hashes.md), together with all hashes.
   Larger code is split as in [ADR 0015](decisions/0015-token-limit-and-splitting.md).
 - **Embed:** the model runs on the CPU, from files that a separate command downloaded and that are checked
-  before loading. It is loaded for the first text and never uses the network. The ingestion does not
-  call it yet. See [ADR 0019](decisions/0019-loading-the-embedding-model.md).
+  before loading. It is loaded for the first text and never uses the network. Chunks are embedded in small
+  batches, and only 64 texts are in memory at once. The ingestion does not call it yet. See
+  [ADR 0019](decisions/0019-loading-the-embedding-model.md) and
+  [ADR 0020](decisions/0020-embedding-in-batches.md).
 - **Publish:** a version becomes searchable only after every index passes its checks.
 
 If any step fails, the job records the error and the new version is not published.
@@ -332,7 +334,7 @@ These facts are not verified yet. Do not treat them as settled.
 
 | Question | Settled in |
 |---|---|
-| Embedding speed for a whole repository on the owner's CPU. ADR 0019 has first values for single texts | Issue 46 |
+| How embedding fits into an ingestion, and its time limit. ADR 0020 has the measurements and ADR 0021 a proposal | Issue 48 |
 | BM25 library. `rank-bm25` had its last release in 2022, and `bm25s` is actively released | M4 |
 | How often the reranker cuts off chunks, and whether it helps with code | M4 |
 | Groq account limits and the exact model | M6 |
