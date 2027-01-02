@@ -77,6 +77,11 @@ class Settings(BaseSettings):
     # There is no default password. Only code that needs the database requires one.
     database_password: SecretStr | None = None
     database_connect_timeout_seconds: PositiveInt = 5
+    # There is no host. The key is sent without encryption, so it must not leave this computer.
+    qdrant_port: PositiveInt = 6333
+    # As for the database, only code that needs Qdrant requires the key.
+    qdrant_api_key: SecretStr | None = None
+    qdrant_timeout_seconds: PositiveInt = 10
 
     @field_validator("data_dir", mode="after")
     @classmethod
