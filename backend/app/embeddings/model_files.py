@@ -102,10 +102,12 @@ def check_model(model: PinnedModel, data_dir: Path) -> Path:
     """Return the folder of a model after checking every file in it.
 
     Raises:
-        ModelFilesError: The model is missing, or its folder is not exactly as expected.
+        ModelFilesError: The model is missing, its folder is not exactly as expected, or a link
+            leads to it.
     """
     directory = model.directory(data_dir)
     try:
+        reject_links(data_dir, directory.parent)
         if not os.path.lexists(directory):
             raise ModelFilesError(
                 f"The model {model.name} is not downloaded. Run '{DOWNLOAD_COMMAND}' first."
@@ -116,6 +118,25 @@ def check_model(model: PinnedModel, data_dir: Path) -> Path:
             f"The files of the model {model.name} could not be read ({type(error).__name__})."
         ) from error
     return directory
+
+
+def reject_links(data_dir: Path, path: Path) -> None:
+    """Check that nothing between the data directory and a path, which is included, is a link.
+
+    Files behind a link are outside the data directory and belong to someone else. The data
+    directory itself may be a link, because the user chose it. Parts that do not exist are fine.
+
+    Raises:
+        ModelFilesError: There is a link.
+    """
+    part = data_dir
+    for name in path.relative_to(data_dir).parts:
+        part /= name
+        if is_link(part):
+            raise ModelFilesError(
+                f"{name!r} is a link, so the model would be outside the data directory. Remove the "
+                f"link and run '{DOWNLOAD_COMMAND}'."
+            )
 
 
 def check_files(directory: Path, files: tuple[ModelFile, ...]) -> None:

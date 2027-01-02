@@ -23,6 +23,7 @@ from app.embeddings.model_files import (
     folder_names,
     has_expected_content,
     is_link,
+    reject_links,
 )
 from app.ingestion.file_lock import FileLockedError, file_lock
 
@@ -123,8 +124,11 @@ def _end_with_parent() -> None:
 
 def _download(data_dir: Path, model: PinnedModel, fetch: Fetch) -> None:
     directory = model.directory(data_dir)
+    lock = directory.with_name(f"{model.revision}.lock")
+    reject_links(data_dir, lock)
     directory.parent.mkdir(parents=True, exist_ok=True)
-    with file_lock(directory.with_name(f"{model.revision}.lock")):
+    with file_lock(lock):
+        reject_links(data_dir, directory.parent)  # It may have changed until now.
         try:
             check_model(model, data_dir)
         except ModelFilesError:
@@ -149,7 +153,8 @@ def _download(data_dir: Path, model: PinnedModel, fetch: Fetch) -> None:
                         f"The downloaded file {file.name!r} does not have the expected SHA-256, so "
                         "the model is not used. Try again."
                     )
-        # The library leaves its own notes in the folder.
+        # The library leaves its own notes in the folder. Fetching can take minutes, so check again.
+        reject_links(data_dir, partial)
         _keep_good_files(partial, model.files)
         check_files(partial, model.files)
         partial.rename(directory)
