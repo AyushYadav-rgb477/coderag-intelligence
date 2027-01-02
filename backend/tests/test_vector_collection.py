@@ -251,6 +251,20 @@ def test_collection_of_another_process_that_is_not_active_yet(
     assert_ready(qdrant, collection)
 
 
+def test_other_collection_is_rejected_after_it_became_active(
+    qdrant: QdrantClient, collection: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    create(qdrant, collection, metadata={**METADATA, "schema_version": 2})
+    before = snapshot(qdrant, collection)
+    with monkeypatch.context() as patch:
+        calls = activate_later(qdrant, patch, polls=3)
+        with pytest.raises(IncompatibleCollectionError, match="schema_version"):
+            prepare_collection(qdrant, VERSION, collection)
+
+    assert calls == ["collection_cluster_info"] * 4 + ["count", "get_collection"]
+    assert snapshot(qdrant, collection) == before
+
+
 def test_incomplete_collection_with_points_is_kept(qdrant: QdrantClient, collection: str) -> None:
     create(qdrant, collection, indexes={}, metadata={**METADATA, "state": "incomplete"})
     qdrant.upsert(collection, [POINT])

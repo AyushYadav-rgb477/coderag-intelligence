@@ -1,5 +1,7 @@
 """The collection that holds the vectors of all repositories. ADR 0022 explains its settings."""
 
+import time
+
 from qdrant_client import QdrantClient
 from qdrant_client.http.exceptions import UnexpectedResponse
 from qdrant_client.models import (
@@ -7,11 +9,18 @@ from qdrant_client.models import (
     Distance,
     KeywordIndexParams,
     KeywordIndexType,
+    ReplicaState,
     VectorParams,
 )
 
 from app.embeddings.model import DIMENSIONS, EmbeddingVersion
-from app.indexing.qdrant import VectorStoreError, check_server, qdrant_errors
+from app.indexing.qdrant import (
+    VectorStoreError,
+    VectorStoreTimeoutError,
+    check_server,
+    qdrant_errors,
+)
+from app.indexing.timed_transport import SharedLimit, one_time_limit
 
 COLLECTION = "code_chunks"
 
@@ -27,6 +36,9 @@ INDEXES = {
     REPOSITORY_FIELD: KeywordIndexParams(type=KeywordIndexType.KEYWORD, is_tenant=True),
     BUILD_FIELD: KeywordIndexParams(type=KeywordIndexType.KEYWORD),
 }
+
+# How long to wait before asking again whether a new collection is active.
+POLL_SECONDS = 0.05
 
 # The collection and its indexes need several requests, so it says itself whether all were made.
 _STATE = "state"
@@ -47,19 +59,32 @@ def prepare_collection(
     continued only if the collection is empty and was created by this application with the same
     settings. Nothing is ever deleted or created again.
 
+    All requests and waits together take at most ``qdrant_timeout_seconds``.
+
     Raises:
         IncompatibleCollectionError: The collection exists with other settings.
+        VectorStoreTimeoutError: The time was over, or the collection did not become active.
         VectorStoreError: Qdrant failed.
     """
+    with one_time_limit() as limit:
+        _prepare(client, version, name, limit)
+
+
+def _prepare(
+    client: QdrantClient, version: EmbeddingVersion, name: str, limit: SharedLimit
+) -> None:
     check_server(client)
-    if _read(client, name) is None:
+    if not _wait_until_active(client, name, limit):
         _create(client, version, name)
+        # Another process may have created it, and Qdrant may not have activated it yet.
+        if not _wait_until_active(client, name, limit):
+            raise _deleted(name)
 
     # Count first. Points are written only to a ready collection, so if another process finishes
     # and uses it in between, the state that is read afterwards is "ready".
     with qdrant_errors():
         points = client.count(name, exact=True).count
-    info = _read_existing(client, name)
+    info = _read(client, name)
     _check_settings(info, version, name)
     if _state(info) == _READY:
         _check_indexes(info, name)
@@ -75,9 +100,39 @@ def prepare_collection(
     with qdrant_errors():
         for field, index in INDEXES.items():
             client.create_payload_index(name, field, field_schema=index, wait=True)
-    _check_indexes(_read_existing(client, name), name)
+    _check_indexes(_read(client, name), name)
     with qdrant_errors():
         client.update_collection(name, metadata={_STATE: _READY})
+
+
+def _wait_until_active(client: QdrantClient, name: str, limit: SharedLimit) -> bool:
+    """Wait while Qdrant is creating the collection. Return whether the collection exists.
+
+    Qdrant lists a new collection shortly before it activates its shards. Requests that read the
+    collection fail in between with the error 500, which could also mean something else. The state
+    of the shards is always available, so it is the only thing that is asked for repeatedly.
+    """
+    while True:
+        with qdrant_errors():
+            try:
+                shards = client.collection_cluster_info(name).local_shards
+            except UnexpectedResponse as error:
+                if error.status_code == 404:
+                    return False
+                raise
+        states = {shard.state for shard in shards}
+        if states == {ReplicaState.ACTIVE}:
+            return True
+        if not states or states - {ReplicaState.ACTIVE, ReplicaState.INITIALIZING}:
+            raise VectorStoreError(
+                f"The Qdrant collection {name!r} is damaged or not available. It was not changed."
+            )
+        time.sleep(min(POLL_SECONDS, limit.remaining()))
+        if not limit.remaining():
+            raise VectorStoreTimeoutError(
+                f"Qdrant did not finish creating the collection {name!r} within "
+                "CODERAG_QDRANT_TIMEOUT_SECONDS."
+            )
 
 
 def _metadata(version: EmbeddingVersion) -> dict[str, str | int]:
@@ -102,21 +157,18 @@ def _create(client: QdrantClient, version: EmbeddingVersion, name: str) -> None:
                 raise
 
 
-def _read(client: QdrantClient, name: str) -> CollectionInfo | None:
+def _read(client: QdrantClient, name: str) -> CollectionInfo:
     with qdrant_errors():
         try:
             return client.get_collection(name)
         except UnexpectedResponse as error:
-            if error.status_code == 404:
-                return None
-            raise
+            if error.status_code != 404:
+                raise
+    raise _deleted(name)
 
 
-def _read_existing(client: QdrantClient, name: str) -> CollectionInfo:
-    info = _read(client, name)
-    if info is None:
-        raise VectorStoreError(f"The Qdrant collection {name!r} was deleted by something else.")
-    return info
+def _deleted(name: str) -> VectorStoreError:
+    return VectorStoreError(f"The Qdrant collection {name!r} was deleted by something else.")
 
 
 def _state(info: CollectionInfo) -> object:

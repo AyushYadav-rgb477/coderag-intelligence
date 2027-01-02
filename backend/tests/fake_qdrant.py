@@ -1,5 +1,6 @@
 """A server that misbehaves in a chosen way, and counts the requests it gets."""
 
+import re
 import socket
 import threading
 import time
@@ -35,6 +36,29 @@ def drip(complete: bytes, slow: bytes) -> Behavior:
     return behave
 
 
+def one_after_another(*behaviors: Behavior) -> Behavior:
+    """Behave differently for each request. The last behavior stays."""
+    left = list(behaviors)
+    return lambda connection: (left.pop(0) if len(left) > 1 else left[0])(connection)
+
+
+def read_request(connection: socket.socket) -> bytes:
+    """Read all of it. Closing a connection with unread data would discard the answer."""
+    request = b""
+    while b"\r\n\r\n" not in request:
+        data = connection.recv(65536)
+        if not data:
+            return request
+        request += data
+    head, _, body = request.partition(b"\r\n\r\n")
+    length = re.search(rb"(?i)\r\ncontent-length: *(\d+)", head)
+    missing = int(length[1]) - len(body) if length else 0
+    while missing > 0 and (data := connection.recv(65536)):
+        request += data
+        missing -= len(data)
+    return request
+
+
 @contextmanager
 def fake_qdrant(behave: Behavior, *, read: bool = True) -> Iterator[FakeQdrant]:
     """Run the server. With ``read=False`` it accepts connections but never reads from them."""
@@ -51,7 +75,7 @@ def fake_qdrant(behave: Behavior, *, read: bool = True) -> Iterator[FakeQdrant]:
             with connection:
                 connection.settimeout(10)
                 try:
-                    server.requests.append(connection.recv(65536) if read else b"")
+                    server.requests.append(read_request(connection) if read else b"")
                     behave(connection)
                 except OSError:
                     pass  # The client gave up, which is what these tests want.
