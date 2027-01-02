@@ -43,17 +43,18 @@ jobs:
       - name: Types
         if: ${{ !cancelled() }}
         run: uv run mypy
-      - name: Start test database
+      - name: Start test servers
         if: ${{ !cancelled() }}
         env:
           # Compose needs a value for the development database, which is not started here.
           CODERAG_DATABASE_PASSWORD: unused
-        run: docker compose --profile test up --detach --wait --wait-timeout 120 postgres-test
+        run: docker compose --profile test up --detach --wait --wait-timeout 120 postgres-test qdrant-test
       - name: Tests
         if: ${{ !cancelled() }}
         env:
           # The test server is temporary and local to this job, so its password is not a secret.
           CODERAG_TEST_DATABASE_URL: postgresql+psycopg://postgres:test@127.0.0.1:5434/postgres
+          CODERAG_TEST_QDRANT_PORT: "6343"
         run: uv run pytest
 
   frontend:
