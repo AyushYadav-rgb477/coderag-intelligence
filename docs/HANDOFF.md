@@ -5,41 +5,45 @@ Replace outdated content here instead of appending a history.
 
 ## Current project state
 
-- **Milestone:** M2, parsing and chunking (last issue)
-- **Issue:** [Issue 32, storing symbols and chunks](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/32)
-- **Branch:** `feat/store-chunks`
-- **Base commit on `main`:** `61491774feed670d6100e5a480a7d6700ba0af88`
+- **Milestone:** M3, embeddings and vector indexing (first issue)
+- **Issue:** [Issue 45, loading the embedding model](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/45)
+- **Branch:** `feat/embedding-model`
+- **Base commit on `main`:** `a5bb1bb6159e239e24aa68061f77351b0fc306e9`
 - **Latest commit and working tree:** run `git log -1` and `git status`
 - **Application code:** backend settings (`backend/app/config.py`), repository URL validation, the
   complete ingestion with its command line (`backend/app/ingestion/`), database tables and
   migrations (`backend/app/database/`), the isolated Python parser with symbol extraction
-  (`backend/app/parsers/`), chunking (`backend/app/chunking/`), and a frontend starting page
+  (`backend/app/parsers/`), chunking (`backend/app/chunking/`), the embedding model
+  (`backend/app/embeddings/`), which nothing uses yet, and a frontend starting page
   (`frontend/src/App.tsx`)
 
 ## Completed work
 
-- M0 and M1 are complete, and their milestones are closed. See [PROGRESS.md](PROGRESS.md).
-- Created the M2 issues. The approved order is 27, 28, 29, 30, 31, 40, 36, 32.
-  Issues 35 and 38 are separate.
-- Kept file IDs stable when a commit is ingested again, for issue 27.
-- Added the isolated Python parser for issue 28.
-- Added definitions, imports and module-level names to its report for issue 29.
-- Added chunks with source spans, identities and hashes for issue 30.
-- Added the tokenizer, and split chunks that are too large, for issue 31.
-- Limited the memory for checking wrong answers of the parser process, for issue 40.
-- Added a hard memory limit for the parser process, for issue 36.
-- Connected the parser and the chunker to the ingestion and stored their results, for issue 32.
+- M0, M1 and M2 are complete, and their milestones are closed. See [PROGRESS.md](PROGRESS.md).
+- Created the M3 issues. The approved order is 45, 46, 47, 48, 49. Issues 35 and 38 are separate.
+- Added the embedding model with its download command, checks and interface, for issue 45.
 
 ## Modified files
 
-In `backend/app/database/`: `models.py`, migration `0002`, `batches.py`, `index_rows.py`, `seen_files.py`,
-`ingestion.py`. In `backend/app/ingestion/`: `deadline.py`, `file_processing.py`, `pipeline.py`,
-`repository_files.py`, `__main__.py`. In `backend/tests/`: `test_index_storage.py` is new, and the fixtures
-of the ingestion tests moved to `conftest.py`. Also `config.py`, `.env.example`, the README, and ADR 0018
-with the documents that refer to it.
+`backend/app/embeddings/` is new, with `test_embedding_model.py`, `test_model_download.py`,
+`test_real_embedding_model.py` and `fake_embeddings.py` in `backend/tests/`. `tokenizer.py` got
+`input_ids`. Also `pyproject.toml`, `uv.lock`, `.gitignore`, the README, and ADR 0019 with the documents
+that refer to it.
 
 ## Implementation decisions
 
+- Use the embedding model only through `EmbeddingModel` in `embeddings/model.py`. Embed chunks with
+  `embed_chunk` and questions with `embed_question`, because only questions get an instruction. Both
+  reject an input above 512 tokens. Sentence Transformers would cut it off without an error.
+- Create one `SentenceTransformerModel` and share it. It loads the model for the first text. See
+  [ADR 0019](decisions/0019-loading-the-embedding-model.md).
+- Import `torch`, `transformers` and `sentence_transformers` only inside functions of
+  `sentence_transformer.py`. A test checks that the ingestion does not load them.
+- Only `python -m app.embeddings download` may download model files. A new revision needs new entries in
+  `BGE_SMALL` and the steps in `chunking/bge_tokenizer/README.md`.
+- Tests use `FakeEmbeddingModel`. Tests marked `real_model` are skipped without the model, also in CI.
+  Run them locally and report the result after every change to the model, its packages or the tokenizer.
+- PyTorch comes from its index for CPU builds. Never add GPU packages to the lockfile.
 - Chunks are created by `Chunker.chunk_file`, in the application and without a syntax tree. Load the
   tokenizer once and use one `Chunker` for many files. Increase
   `CHUNKER_VERSION` with every change that gives other chunks, hashes or embedding texts. See
@@ -209,15 +213,17 @@ Run the [backend checks](../README.md#backend-checks) and
 
 ## Decisions requiring owner approval
 
-- Review and merge of the issue 32 pull request, and then closing M2.
+- Review and merge of the issue 45 pull request.
+- After measurements in issue 46: the batch size, the number of CPU threads, and whether the 600 seconds
+  for indexing are enough with embeddings.
 - Before any API can start an ingestion: how many may run at once, and what happens to further requests.
 - The interface sketch in the original plan shows an Evaluation page, but the task list does
   not include one. It is not in the roadmap unless the owner adds it.
 
 ## Recommended next task
 
-After issue 32 is merged, ask the owner to close M2. Then propose the issues of M3, embeddings and the
-vector index. Issues 35 and 38 are separate and still open.
+After issue 45 is merged, show the owner a plan for issue 46, embeddings in batches. Issues 35 and 38 are
+separate and still open.
 
 ## Review requirements
 

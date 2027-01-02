@@ -6,8 +6,8 @@ An open-source platform for understanding codebases. It will index public GitHub
 and answer questions about them with file and line-level citations, using hybrid retrieval,
 static code analysis and large language models.
 
-> **Status:** early development. A command can store the file metadata of a repository, but it cannot
-> answer questions yet. See [progress](docs/PROGRESS.md) and the [roadmap](docs/ROADMAP.md).
+> **Status:** early development. A command can index the files, symbols and chunks of a repository, but
+> nothing can answer questions yet. See [progress](docs/PROGRESS.md) and the [roadmap](docs/ROADMAP.md).
 
 ## Backend setup
 
@@ -109,6 +109,24 @@ but not the `.lock` file, and ingest the repository again. This loses only downl
 
 Keep the data folder (`CODERAG_DATA_DIR`) on a local disk. Locks are not reliable on network drives.
 
+### Download the embedding model
+
+The embedding model turns text into vectors. Nothing uses it yet except its tests, so you can skip this
+step for now. Run this from `backend`:
+
+```powershell
+uv run python -m app.embeddings download
+```
+
+This downloads 134 MB from [Hugging Face](https://huggingface.co/BAAI/bge-small-en-v1.5) into
+`.data/models` and compares every file with a checksum in this project. It needs no account, so ignore the
+warning about a missing `HF_TOKEN`. Afterwards the model works without a network, and nothing else downloads
+it. Git ignores the files.
+
+The download stops after 15 minutes. After that, or after any other interruption, run the command again. It
+keeps complete files and starts an incomplete one from its beginning. The command also repairs a damaged
+model. **It deletes everything else in the model's folder**, so do not keep your own files there.
+
 ### Backend checks
 
 Run these from `backend`:
@@ -121,6 +139,13 @@ Run these from `backend`:
 | Types | `uv run mypy` |
 
 The tests need no GPU, API key or network access. `uv run ruff format` fixes formatting.
+
+Tests with the real embedding model are skipped unless you downloaded it. CI always skips them, so run
+them yourself after every change to the model, its packages or the tokenizer:
+
+```powershell
+uv run pytest -m real_model
+```
 
 Database tests are skipped unless you start the test server and set its address. This server is
 separate from the development database and keeps its data in memory. Its password is not a secret.
@@ -170,5 +195,5 @@ Run these from `frontend`:
 
 ## License
 
-[MIT](LICENSE). Dependencies, models and indexed repositories keep their own licenses. The included
-tokenizer has [its own licenses](backend/app/chunking/bge_tokenizer/README.md).
+[MIT](LICENSE). Dependencies, models and indexed repositories keep their own licenses. The embedding
+model has the MIT license. The included tokenizer has [its own licenses](backend/app/chunking/bge_tokenizer/README.md).

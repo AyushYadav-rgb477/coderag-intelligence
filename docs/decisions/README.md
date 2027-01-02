@@ -23,6 +23,7 @@ consequences.
 | [0016](0016-checking-parser-answers.md) | Checking the answers of the parser process |
 | [0017](0017-parser-memory-limit.md) | Memory limit of the parser process |
 | [0018](0018-storing-symbols-and-chunks.md) | Storing symbols and chunks |
+| [0019](0019-loading-the-embedding-model.md) | Loading the embedding model |
 
 ## Process
 
