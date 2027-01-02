@@ -372,6 +372,23 @@ def test_file_that_cannot_be_parsed_is_stored_as_text(
     assert result.files.fallbacks == {code: 1}
 
 
+def test_missing_places_of_statements_are_stored(
+    ingest: Ingest, engine: Engine, source: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without them, large code is split at lines. The chunks alone do not show that."""
+    commit_files(source, {"a.py": b"x = 1\n"})
+    report = parse(b"x = 1\n")
+    assert report.statement_starts == ()
+    stored = []
+    for starts in ((), None):
+        answer = report.model_copy(update={"statement_starts": starts})
+        monkeypatch.setattr(pipeline, "ParserProcess", FakeParser(answer))
+        ingest()
+        stored.append(contents(engine)["indexed_files"])
+
+    assert stored[0] != stored[1]
+
+
 def start_error(monkeypatch: pytest.MonkeyPatch, _: Engine) -> type[Exception]:
     fake = FakeParser(ParserProcessError("The parser cannot be started."), on_start=True)
     monkeypatch.setattr(pipeline, "ParserProcess", fake)

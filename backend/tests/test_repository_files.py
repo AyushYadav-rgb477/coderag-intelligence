@@ -402,6 +402,28 @@ def test_time_limit_includes_the_caller(repository: Repository) -> None:
         next(results)
 
 
+def test_time_before_the_first_file_counts_towards_the_deadline(repository: Repository) -> None:
+    results = read_files(repository.commit_files({b"a.py": b""}), Settings(), Deadline(1))
+    time.sleep(1.5)
+
+    with pytest.raises(RepositoryReadTimeoutError):
+        next(results)
+
+
+def test_git_that_sends_nothing_stops_at_the_shared_deadline(repository: Repository) -> None:
+    """Other steps use the deadline before the first file, such as deleting an old index."""
+    commit = repository.commit(nested(repository, repository.tree(), levels=12))
+    started = time.monotonic()
+    results = read_files(commit, Settings(), Deadline(6))
+    time.sleep(5)
+
+    with pytest.raises(RepositoryReadTimeoutError):
+        next(results)
+
+    # A limit that starts again with the first file would end after 11 seconds.
+    assert time.monotonic() - started < 10
+
+
 @pytest.mark.parametrize(
     ("start", "message"), [(b"100644 blob 1 1\t", "too long"), (b"", "invalid file list")]
 )
