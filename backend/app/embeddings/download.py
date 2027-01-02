@@ -7,7 +7,6 @@ the files that are right and fetches the others again. See ADR 0019.
 
 import multiprocessing
 import os
-import shutil
 from collections.abc import Callable
 from multiprocessing.connection import Connection
 from pathlib import Path
@@ -141,7 +140,7 @@ def _download(data_dir: Path, model: PinnedModel, fetch: Fetch) -> None:
             # It is damaged. Its good files can be used again.
             _remove(partial)
             directory.rename(partial)
-        if is_link(partial) or not partial.is_dir():
+        if not _is_folder(partial):
             _remove(partial)
             partial.mkdir()
         _keep_good_files(partial, model.files)
@@ -161,19 +160,60 @@ def _download(data_dir: Path, model: PinnedModel, fetch: Fetch) -> None:
 
 
 def _keep_good_files(directory: Path, files: tuple[ModelFile, ...], prefix: str = "") -> None:
-    """Delete everything that is not one of the files with the right content."""
+    """Delete everything that is not one of the files with the right content.
+
+    Names are read one by one, because nobody knows how many there are. A system may skip some of
+    them while others are deleted, so this repeats until there is nothing left to delete.
+    """
     expected = {file.name: file for file in files}
-    for path in list(directory.iterdir()):
-        name = prefix + path.name
-        if name in folder_names(files) and path.is_dir() and not is_link(path):
-            _keep_good_files(path, files, f"{name}/")
-        elif name not in expected or not has_expected_content(path, expected[name]):
-            _remove(path)
+    folders = folder_names(files)
+    deleted = True
+    while deleted:
+        deleted = False
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                path, name = Path(entry.path), prefix + entry.name
+                if name in folders and _is_folder(path):
+                    _keep_good_files(path, files, f"{name}/")
+                elif name not in expected or not has_expected_content(path, expected[name]):
+                    _remove(path)
+                    deleted = True
 
 
 def _remove(path: Path) -> None:
-    """Delete a file, a folder or a link. What a link points to is never touched."""
-    if is_link(path) or path.is_file():
-        path.unlink()
-    elif path.is_dir():
-        shutil.rmtree(path)
+    """Delete a file, a folder or a link if it exists. What a link points to is never touched."""
+    if _is_folder(path):
+        _remove_folder(path)
+    else:
+        path.unlink(missing_ok=True)
+
+
+def _remove_folder(top: Path) -> None:
+    """Delete a folder of any size and depth.
+
+    ``shutil.rmtree`` would collect all names of a folder first. This always works in the deepest
+    folder that it has found, and returns to the one above when that is empty.
+    """
+    folder = top
+    while True:
+        inner = None
+        deleted = False
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                path = Path(entry.path)
+                if _is_folder(path):
+                    inner = path
+                    break
+                path.unlink()
+                deleted = True
+        if inner is not None:
+            folder = inner
+        elif not deleted:  # Otherwise read it again, as some names may have been skipped.
+            folder.rmdir()
+            if folder == top:
+                return
+            folder = folder.parent
+
+
+def _is_folder(path: Path) -> bool:
+    return path.is_dir() and not is_link(path)

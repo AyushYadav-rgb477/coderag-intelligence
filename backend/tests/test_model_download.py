@@ -439,6 +439,23 @@ def test_a_linked_folder_of_a_partial_download_is_replaced(tmp_path: Path) -> No
     check_model(MODEL, tmp_path)
 
 
+def test_deleting_an_unexpected_folder_keeps_what_its_links_point_to(
+    tmp_path: Path, complete: Path
+) -> None:
+    target = tmp_path / "outside"
+    target.mkdir()
+    write(target, "private.txt", b"private")
+    inner = complete / "extra" / "one" / "two"
+    inner.mkdir(parents=True)
+    write(inner, "file", b"")
+    make_link(inner / "link", target)
+
+    download_model(tmp_path, MODEL, fetch_without_network)
+
+    assert contents(target) == {"private.txt": b"private"}
+    check_model(MODEL, tmp_path)
+
+
 def test_cleanup_reads_and_deletes_one_entry_at_a_time(tmp_path: Path) -> None:
     download_model(tmp_path, MODEL, fetch_and_watch_cleanup)
 
