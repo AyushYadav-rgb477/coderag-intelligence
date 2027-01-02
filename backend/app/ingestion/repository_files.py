@@ -260,6 +260,7 @@ class _GitReader:
         return content[:-1]
 
     def _start(self, git: str, *arguments: str) -> subprocess.Popen[bytes]:
+        self._check_time()
         path = self._repository.path
         process = subprocess.Popen(  # noqa: S603 - a fixed command without a shell
             [git, f"--git-dir={path}", *arguments],
