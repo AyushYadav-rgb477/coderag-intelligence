@@ -125,7 +125,12 @@ def _state(info: CollectionInfo) -> object:
 
 def _check_settings(info: CollectionInfo, version: EmbeddingVersion, name: str) -> None:
     actual = info.config.metadata or {}
-    wrong = [key for key, value in _metadata(version).items() if actual.get(key) != value]
+    wrong = [
+        key
+        for key, value in _metadata(version).items()
+        # Compare the types too, because Python calls 1, 1.0 and True equal.
+        if type(actual.get(key)) is not type(value) or actual[key] != value
+    ]
     if _state(info) not in (_INCOMPLETE, _READY):
         wrong.append(_STATE)
     # This compares everything about the vectors, such as the dimensions, distance and number type.
