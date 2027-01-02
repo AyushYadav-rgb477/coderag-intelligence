@@ -71,6 +71,27 @@ it in `.env` later does not change it in the database.
 Alembic does not detect changed check constraints. Add those to the migration by hand. A test
 compares the result with the models.
 
+### Qdrant
+
+Qdrant stores the vectors. Nothing uses it yet except its tests, so you can skip this step for now.
+Everything else works without it and without its key. Run these commands from `backend`.
+
+1. Create a random key with the command from step 1 above, and put it after `CODERAG_QDRANT_API_KEY=` in
+   `.env`. Use another value than the database password.
+
+2. Start Qdrant and wait until it is ready. The first time, this downloads 77 MB:
+
+   ```powershell
+   docker compose up --detach --wait qdrant
+   ```
+
+It accepts connections only from your computer, on port 6333. If another program uses that port, change
+`CODERAG_QDRANT_PORT`. If it does not start, `docker compose logs qdrant` shows the reason, such as a missing key.
+To use a new key, change it in `.env` and run the command again.
+
+`docker compose down` also stops Qdrant and keeps its data. **With `--volumes` it deletes the data of Qdrant and
+PostgreSQL.**
+
 ### Ingest a repository
 
 Start the database and create its tables first. Then run this from `backend`:
@@ -147,17 +168,18 @@ them yourself after every change to the model, its packages or the tokenizer:
 uv run pytest -m real_model
 ```
 
-Database tests are skipped unless you start the test server and set its address. This server is
-separate from the development database and keeps its data in memory. Its password is not a secret.
-Compose reads the whole file, so `.env` must contain the database password first.
+Tests of the database and of Qdrant are skipped unless you start the test servers and set their
+addresses. These servers are separate from those for development and keep their data in memory. Their
+passwords are not secret. Compose reads the whole file, so `.env` must contain the database password first.
 
 ```powershell
-docker compose --profile test up --detach --wait postgres-test
+docker compose --profile test up --detach --wait postgres-test qdrant-test
 $env:CODERAG_TEST_DATABASE_URL = "postgresql+psycopg://postgres:test@127.0.0.1:5434/postgres"
+$env:CODERAG_TEST_QDRANT_PORT = "6343"
 uv run pytest
 ```
 
-To stop only the test server, run `docker compose --profile test down postgres-test`.
+To stop only the test servers, run `docker compose --profile test down postgres-test qdrant-test`.
 
 ## Frontend setup
 

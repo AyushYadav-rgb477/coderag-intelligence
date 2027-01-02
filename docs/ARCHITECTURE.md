@@ -1,7 +1,7 @@
 # Architecture
 
 The planned design of CodeRAG Intelligence. Only `ingestion`, `parsers`, `chunking`,
-`embeddings` and parts of `database` exist so far, so most of this document describes what will be built. Update it in the same pull request as any change to the design.
+`embeddings` and parts of `database` and `indexing` exist so far, so most of this document describes what will be built. Update it in the same pull request as any change to the design.
 
 - Reasons and alternatives for each major decision are in [decisions/](decisions/README.md).
 - Requirement IDs refer to [REQUIREMENTS.md](REQUIREMENTS.md).
@@ -187,6 +187,9 @@ flowchart TD
   batches, and only 64 texts are in memory at once. The ingestion does not call it yet. See
   [ADR 0019](decisions/0019-loading-the-embedding-model.md) and
   [ADR 0020](decisions/0020-embedding-in-batches.md).
+- **Write vectors:** all repositories share one Qdrant collection. Every request names the repository and the build,
+  and every build has its own point IDs, so it cannot change another one. Each request has a time limit and is
+  sent once. The ingestion does not call this yet. See [ADR 0022](decisions/0022-vector-collection.md).
 - **Publish:** a version becomes searchable only after every index passes its checks.
 
 If any step fails, the job records the error and the new version is not published.
@@ -298,7 +301,8 @@ flowchart LR
 | Paths or symbolic links escape the storage folder | Never write repository files by name, and skip symbolic links | SEC-04 |
 | Very large or slow repositories | Limits on size, file count and time, with cleanup | SEC-05 |
 | Hostile source code breaks a parser | File size, time and memory limits, with parsing in its own process. It is not a security sandbox | SEC-05 |
-| Data leaks between repositories | Every search requires a repository scope, checked again when results are loaded | SEC-06 |
+| Data leaks between repositories | Every search requires a repository scope, checked again when results are loaded. Searches for vectors also require the build | SEC-06 |
+| Another program or a website uses the vector store | Connections only from this computer, a required API key, and no CORS. The key is never sent to a proxy or another host | SEC-01, SEC-06 |
 | Instructions hidden in code | Code is marked as data, the LLM has no tools, and the application validates its output | SEC-07 |
 | Harmful content in answers or code | The frontend escapes code and does not render raw HTML | SEC-07 |
 | A changed model file, or code inside a model | A fixed list of files with their SHA-256, only `safetensors` weights, no links in the model's folder or above it, and no code from the model's repository | FR-IDX-01 |
@@ -324,6 +328,7 @@ machine. With Ollama they stay on it.
 | The parser crashes or takes too long | The file is reported as failed, and the next file gets a new parser process |
 | A file has too many symbols, too long names or a too large result | The whole file is reported as failed. Its symbols are never cut off silently |
 | The embedding model is missing or damaged | It is not loaded. The error names the command that downloads or repairs it |
+| The Qdrant collection has other settings | It is not used, changed or deleted. The error names the difference |
 | Qdrant is unavailable | Questions fail with a clear error and do not silently use BM25 only |
 | LLM provider is unavailable or rate limited | A clear error is returned. Another provider is not used automatically |
 | Evidence is weak | The system abstains and shows what it found |
