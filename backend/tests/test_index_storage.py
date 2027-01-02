@@ -43,7 +43,7 @@ from app.chunking.limits import DEFAULT_TARGET_TOKENS
 from app.chunking.splitter import SplitPlace
 from app.config import Settings
 from app.database.batches import BATCH_ROWS, BatchWriter
-from app.database.ingestion import store_files
+from app.database.ingestion import current_transaction_id, store_files
 from app.database.models import FileChunk
 from app.ingestion import pipeline
 from app.ingestion.__main__ import FAILED, main
@@ -605,6 +605,46 @@ def test_deadline_between_any_steps_changes_nothing(
         assert CountedDeadline.checks == number
         assert state(engine) == before
         assert stored_commit(storage) == old
+    assert_unlocked(engine, storage)
+
+
+def test_folders_are_not_replaced_after_the_deadline(
+    ingest: Ingest,
+    engine: Engine,
+    source: Path,
+    storage: RepositoryStorage,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The time can pass while the database returns the ID of the transaction."""
+    old = commit_files(source, {"old.py": b"x = 1\n"})
+    ingest()
+    before = state(engine)
+    commit_files(source, {"new.py": b"y = 1\n"})
+    monotonic = time.monotonic
+    passed = [0.0]
+    monkeypatch.setattr(time, "monotonic", lambda: monotonic() + passed[0])
+    replace = RepositoryStorage.replace
+    replaced: list[str] = []
+
+    def slow_transaction_id(connection: Connection) -> str:
+        transaction_id = current_transaction_id(connection)
+        passed[0] = 601.0
+        return transaction_id
+
+    def record(self: RepositoryStorage, new: Path, commit_sha: str, transaction_id: str) -> None:
+        replaced.append(commit_sha)
+        replace(self, new, commit_sha, transaction_id)
+
+    monkeypatch.setattr(pipeline, "current_transaction_id", slow_transaction_id)
+    monkeypatch.setattr(RepositoryStorage, "replace", record)
+
+    with pytest.raises(IndexingTimeoutError):
+        ingest(index_timeout_seconds=600)
+
+    assert passed == [601.0]
+    assert replaced == []
+    assert state(engine) == before
+    assert stored_commit(storage) == old
     assert_unlocked(engine, storage)
 
 

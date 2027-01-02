@@ -424,6 +424,37 @@ def test_git_that_sends_nothing_stops_at_the_shared_deadline(repository: Reposit
     assert time.monotonic() - started < 10
 
 
+@pytest.mark.parametrize("started_in_time", [0, 1])
+def test_git_is_not_started_after_the_deadline(
+    started_in_time: int,
+    repository: Repository,
+    processes: list[subprocess.Popen[bytes]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    commit = repository.commit_files({b"a.py": b""})
+    clock = [100.0]
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    results = read_files(commit, Settings(), Deadline(600))
+    start = repository_files._GitReader._start
+
+    def start_slowly(
+        self: repository_files._GitReader, git: str, *arguments: str
+    ) -> subprocess.Popen[bytes]:
+        process = start(self, git, *arguments)
+        clock[0] = 701.0
+        return process
+
+    monkeypatch.setattr(repository_files._GitReader, "_start", start_slowly)
+    if started_in_time == 0:
+        clock[0] = 701.0
+
+    with pytest.raises(RepositoryReadTimeoutError):
+        next(results)
+
+    assert len(processes) == started_in_time
+    assert None not in [process.poll() for process in processes]
+
+
 @pytest.mark.parametrize(
     ("start", "message"), [(b"100644 blob 1 1\t", "too long"), (b"", "invalid file list")]
 )
