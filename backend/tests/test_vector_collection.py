@@ -7,13 +7,17 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import pytest
+from httpx import Headers
 from qdrant_client import QdrantClient
+from qdrant_client.http.exceptions import UnexpectedResponse
 from qdrant_client.models import (
+    CollectionClusterInfo,
     Datatype,
     Distance,
     KeywordIndexParams,
     KeywordIndexType,
     PointStruct,
+    ReplicaState,
     ScalarQuantization,
     ScalarQuantizationConfig,
     ScalarType,
@@ -176,6 +180,74 @@ def test_interrupted_creation_is_continued(
 
     prepare_collection(qdrant, VERSION, collection)
 
+    assert_ready(qdrant, collection)
+
+
+def activate_later(client: QdrantClient, patch: pytest.MonkeyPatch, polls: int) -> list[str]:
+    """Let a real collection behave as if Qdrant had listed it, but not activated it yet.
+
+    Qdrant 1.20.4 then answers with "Initializing" when it is asked for the state of the shards,
+    and with the error 500 to requests that read the collection. The returned list gets the names
+    of all methods that are called.
+    """
+    calls: list[str] = []
+    left = polls
+
+    def cluster_info(name: str) -> CollectionClusterInfo:
+        nonlocal left
+        calls.append("collection_cluster_info")
+        info = real_cluster_info(name)
+        if left:
+            left -= 1
+            info.local_shards[0].state = ReplicaState.INITIALIZING
+        return info
+
+    def needs_active(name: str, method: Any) -> Any:
+        def call(*arguments: Any, **options: Any) -> Any:
+            calls.append(name)
+            if left:
+                raise UnexpectedResponse(500, "Internal Server Error", b"", Headers())
+            return method(*arguments, **options)
+
+        return call
+
+    real_cluster_info = client.collection_cluster_info
+    patch.setattr(client, "collection_cluster_info", cluster_info)
+    for name in ("get_collection", "count", "create_payload_index", "update_collection"):
+        patch.setattr(client, name, needs_active(name, getattr(client, name)))
+    return calls
+
+
+def test_existing_collection_that_is_not_active_yet(
+    qdrant: QdrantClient, collection: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prepare_collection(qdrant, VERSION, collection)
+    with monkeypatch.context() as patch:
+        calls = activate_later(qdrant, patch, polls=3)
+        prepare_collection(qdrant, VERSION, collection)
+
+    assert calls == ["collection_cluster_info"] * 4 + ["count", "get_collection"]
+    assert_ready(qdrant, collection)
+
+
+def test_collection_of_another_process_that_is_not_active_yet(
+    qdrant: QdrantClient, collection: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The other process creates it after the first look, so creating it again is a conflict."""
+    create_collection = qdrant.create_collection
+    calls: list[str] = []
+    with monkeypatch.context() as patch:
+
+        def create_second(*arguments: Any, **options: Any) -> bool:
+            nonlocal calls
+            create_collection(*arguments, **options)
+            calls = activate_later(qdrant, patch, polls=3)
+            return create_collection(*arguments, **options)
+
+        patch.setattr(qdrant, "create_collection", create_second)
+        prepare_collection(qdrant, VERSION, collection)
+
+    assert calls[:6] == ["collection_cluster_info"] * 4 + ["count", "get_collection"]
     assert_ready(qdrant, collection)
 
 
