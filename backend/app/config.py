@@ -64,6 +64,7 @@ class Settings(BaseSettings):
     max_included_files: PositiveInt = 5000
     max_source_mb: PositiveInt = 50
     max_skipped_files: PositiveInt = 50_000
+    index_timeout_seconds: PositiveInt = 600
     parse_timeout_seconds: PositiveInt = 10
     parser_memory_mb: int = Field(DEFAULT_MEMORY_MB, ge=1, le=MAX_MEMORY_MB)
     chunk_target_tokens: int = Field(DEFAULT_TARGET_TOKENS, ge=MIN_TARGET_TOKENS, le=MAX_TOKENS)

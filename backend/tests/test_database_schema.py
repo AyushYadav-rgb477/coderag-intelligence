@@ -8,14 +8,46 @@ import psycopg
 import pytest
 from alembic import command
 from database_helpers import migrate
-from sqlalchemy import Connection, Engine, delete, func, insert, inspect, select, text
+from sqlalchemy import Connection, Engine, delete, func, insert, inspect, select, text, update
 from sqlalchemy.exc import IntegrityError
 
-from app.database.models import Base, Commit, File, Repository
+from app.chunking.chunks import ChunkKind
+from app.chunking.splitter import SplitPlace
+from app.database.models import (
+    Base,
+    ChunkDefinition,
+    ChunkSpan,
+    Commit,
+    DefinitionDecorator,
+    File,
+    FileChunk,
+    FileDefinition,
+    FileDiagnostic,
+    FileImport,
+    FileModuleName,
+    IndexedFile,
+    Repository,
+    RepositoryIndex,
+)
 from app.ingestion.file_filter import SkipReason
 from app.ingestion.repository_url import InvalidRepositoryURLError, parse_repository_url
+from app.parsers.report import DefinitionKind, DiagnosticCode, ModuleNameKind
 
-TABLES = {"repositories", "commits", "files"}
+TABLES = {
+    "repositories",
+    "commits",
+    "files",
+    "repository_indexes",
+    "indexed_files",
+    "diagnostics",
+    "definitions",
+    "definition_decorators",
+    "imports",
+    "module_names",
+    "chunks",
+    "chunk_spans",
+    "chunk_definitions",
+}
 URL = "https://github.com/owner/name"
 SHA = "a" * 40
 DIGEST = hashlib.sha256(b"content").digest()
@@ -336,3 +368,333 @@ def test_deleting_a_repository_deletes_its_commits_and_files(
 
     for model in (Commit, File):
         assert connection.execute(select(func.count()).select_from(model)).scalar_one() == 0
+
+
+RANGE = {"start_byte": 0, "end_byte": 7, "start_line": 1, "end_line": 1}
+SIGNATURE = {f"signature_{name}": value for name, value in RANGE.items()}
+DOCSTRING = {f"docstring_{name}": value for name, value in RANGE.items()}
+INDEX: dict[str, Any] = {"chunker_version": 2, "target_tokens": 384}
+DEFINITION: dict[str, Any] = (
+    {"position": 0, "kind": "function", "is_async": False, "name": "f", "qualified_name": "f"}
+    | {"occurrence": 1}
+    | RANGE
+    | SIGNATURE
+)
+CHUNK: dict[str, Any] = {
+    "position": 0,
+    "kind": "function",
+    "qualified_name": "f",
+    "occurrence": 1,
+    "part": 1,
+    "header_path": "main.py",
+    "header_symbol": "f",
+    "token_count": 9,
+    "identity": DIGEST,
+    "content_hash": DIGEST,
+    "embedding_input_hash": DIGEST,
+}
+ROWS: dict[type[Base], dict[str, Any]] = {
+    FileDiagnostic: {"position": 0, "code": "syntax_error"} | RANGE,
+    FileDefinition: DEFINITION,
+    DefinitionDecorator: {"definition_position": 0, "position": 0} | RANGE,
+    FileImport: {"position": 0, "module": "os", "level": 0} | RANGE,
+    FileModuleName: {"position": 0, "name": "x", "kind": "assignment", "conditional": False}
+    | RANGE,
+    FileChunk: CHUNK,
+    ChunkSpan: {"chunk_position": 0, "position": 0} | RANGE,
+    ChunkDefinition: {"chunk_position": 0, "position": 0, "definition_position": 0},
+}
+
+
+@pytest.fixture
+def file_id(connection: Connection, commit_id: int) -> int:
+    """A file in an index, with one row in every table below it."""
+    repository_id = connection.execute(select(Commit.repository_id)).scalar_one()
+    statement = insert(File).values(commit_id=commit_id, **INCLUDED).returning(File.id)
+    file_id = connection.execute(statement).scalar_one()
+    index = INDEX | {"repository_id": repository_id, "commit_id": commit_id}
+    connection.execute(insert(RepositoryIndex).values(index))
+    connection.execute(
+        insert(IndexedFile).values(
+            file_id=file_id,
+            commit_id=commit_id,
+            parse_outcome="partial",
+            diagnostic_count=1,
+            has_statement_starts=True,
+        )
+    )
+    for table, values in ROWS.items():
+        connection.execute(insert(table).values(file_id=file_id, **values))
+    return file_id
+
+
+def count(connection: Connection, table: type[Base]) -> int:
+    return connection.execute(select(func.count()).select_from(table)).scalar_one()
+
+
+@pytest.mark.parametrize("deleted", [RepositoryIndex, IndexedFile, File, Commit])
+def test_deleting_an_index_deletes_everything_below_it(
+    deleted: type[Base], connection: Connection, file_id: int
+) -> None:
+    connection.execute(delete(deleted))
+
+    below: list[type[Base]] = [IndexedFile, *ROWS]
+    assert {count(connection, table) for table in below} == {0}
+    # An index is not the owner of the files and commits.
+    assert count(connection, File) == (0 if deleted in (File, Commit) else 1)
+
+
+def test_repository_has_at_most_one_index(connection: Connection, file_id: int) -> None:
+    repository_id = connection.execute(select(Repository.id)).scalar_one()
+    other = add_commit(connection, repository_id, "b" * 40)
+    values = INDEX | {"repository_id": repository_id, "commit_id": other}
+
+    assert_rejected(connection, RepositoryIndex, values, "pk_repository_indexes")
+
+
+def test_index_cannot_name_a_commit_of_another_repository(
+    connection: Connection, commit_id: int
+) -> None:
+    other = add_repository(connection, "https://github.com/owner/other")
+    values = INDEX | {"repository_id": other, "commit_id": commit_id}
+
+    constraint = "fk_repository_indexes_repository_id_commits"
+    assert_rejected(connection, RepositoryIndex, values, constraint)
+
+
+def test_only_files_of_the_indexed_commit_can_be_indexed(
+    connection: Connection, file_id: int
+) -> None:
+    repository_id = connection.execute(select(Repository.id)).scalar_one()
+    indexed = connection.execute(select(RepositoryIndex.commit_id)).scalar_one()
+    other = add_commit(connection, repository_id, "b" * 40)
+    statement = insert(File).values(commit_id=other, **INCLUDED).returning(File.id)
+    other_file = connection.execute(statement).scalar_one()
+
+    # Its own commit has no index, and the indexed commit does not have this file.
+    for commit_id, constraint in (
+        (other, "fk_indexed_files_commit_id_repository_indexes"),
+        (indexed, "fk_indexed_files_commit_id_files"),
+    ):
+        values = {"file_id": other_file, "commit_id": commit_id}
+        assert_rejected(connection, IndexedFile, values, constraint)
+
+
+@pytest.mark.parametrize(
+    ("outcome", "problems", "accepted"),
+    [
+        (None, None, True),
+        ("complete", 0, True),
+        ("partial", 1, True),
+        ("partial", 100_000, True),
+        ("failed", 1, True),
+        (None, 0, False),
+        ("complete", None, False),
+        ("complete", 1, False),
+        ("partial", 0, False),
+        ("partial", -1, False),
+        ("failed", 0, False),
+        ("failed", 2, False),
+    ],
+)
+def test_outcome_must_match_its_diagnostics(
+    outcome: str | None,
+    problems: int | None,
+    accepted: bool,
+    connection: Connection,
+    file_id: int,
+) -> None:
+    commit_id = connection.execute(select(RepositoryIndex.commit_id)).scalar_one()
+    connection.execute(delete(IndexedFile))
+    values = {
+        "file_id": file_id,
+        "commit_id": commit_id,
+        "parse_outcome": outcome,
+        "diagnostic_count": problems,
+        "has_statement_starts": None if outcome is None else outcome != "failed",
+    }
+
+    if accepted:
+        connection.execute(insert(IndexedFile).values(values))
+    else:
+        constraint = "ck_indexed_files_outcome_matches_diagnostics"
+        assert_rejected(connection, IndexedFile, values, constraint)
+
+
+@pytest.mark.parametrize(
+    ("outcome", "has_starts", "accepted"),
+    [
+        (None, None, True),
+        ("complete", True, True),
+        ("complete", False, True),
+        ("failed", False, True),
+        (None, False, False),
+        ("complete", None, False),
+        ("failed", True, False),
+        ("failed", None, False),
+    ],
+)
+def test_statement_starts_must_match_the_outcome(
+    outcome: str | None,
+    has_starts: bool | None,
+    accepted: bool,
+    connection: Connection,
+    file_id: int,
+) -> None:
+    values = {
+        "parse_outcome": outcome,
+        "diagnostic_count": {None: None, "complete": 0, "failed": 1}[outcome],
+        "has_statement_starts": has_starts,
+    }
+    if accepted:
+        connection.execute(update(IndexedFile).values(values))
+        return
+    with pytest.raises(IntegrityError) as error, connection.begin_nested():
+        connection.execute(update(IndexedFile).values(values))
+    constraint = "ck_indexed_files_outcome_matches_statement_starts"
+    assert diagnostics(error.value).constraint_name == constraint
+
+
+@pytest.mark.parametrize(
+    ("table", "changes"),
+    [
+        (FileDiagnostic, [{"code": code.value} for code in DiagnosticCode]),
+        (FileDiagnostic, [dict.fromkeys(RANGE)]),
+        (FileDefinition, [{"kind": kind.value} for kind in DefinitionKind]),
+        (FileDefinition, [DOCSTRING, {"parent_position": 0}]),
+        (FileModuleName, [{"kind": kind.value} for kind in ModuleNameKind]),
+        (
+            FileChunk,
+            [
+                {"kind": kind.value}
+                | ({"qualified_name": ""} if kind in (ChunkKind.MODULE, ChunkKind.TEXT) else {})
+                for kind in ChunkKind
+            ],
+        ),
+        (FileChunk, [{"part": 2, "split_place": place.value} for place in SplitPlace]),
+        (FileChunk, [{"header_symbol": ""}]),
+    ],
+)
+def test_valid_rows_are_accepted(
+    table: type[Base], changes: list[dict[str, Any]], connection: Connection, file_id: int
+) -> None:
+    for position, change in enumerate(changes, start=1):
+        values = ROWS[table] | {"file_id": file_id, "position": position} | change
+        if table is FileChunk:
+            values["identity"] = hashlib.sha256(b"%d" % position).digest()
+        connection.execute(insert(table).values(values))
+
+
+INVALID: list[tuple[type[Base], dict[str, Any], str]] = [
+    (RepositoryIndex, {"chunker_version": 0}, "ck_repository_indexes_chunker_version_positive"),
+    (RepositoryIndex, {"target_tokens": 0}, "ck_repository_indexes_target_tokens_positive"),
+    (IndexedFile, {"parse_outcome": "other"}, "ck_indexed_files_known_parse_outcome"),
+    (FileDiagnostic, {"code": "other"}, "ck_diagnostics_known_code"),
+    (FileDiagnostic, {"end_line": None}, "ck_diagnostics_complete_range"),
+    (FileDefinition, {"kind": "other"}, "ck_definitions_known_kind"),
+    (FileDefinition, {"name": ""}, "ck_definitions_name_not_empty"),
+    (FileDefinition, {"qualified_name": ""}, "ck_definitions_qualified_name_not_empty"),
+    (FileDefinition, {"occurrence": 0}, "ck_definitions_occurrence_positive"),
+    (FileDefinition, {"parent_position": 1}, "ck_definitions_parent_before_child"),
+    (FileDefinition, {"docstring_end_line": 1}, "ck_definitions_complete_docstring"),
+    (FileDefinition, {"signature_end_byte": -1}, "ck_definitions_signature_bytes"),
+    (FileDefinition, {"signature_start_line": 2}, "ck_definitions_signature_lines"),
+    (FileDefinition, DOCSTRING | {"docstring_start_byte": 8}, "ck_definitions_docstring_bytes"),
+    (FileDefinition, DOCSTRING | {"docstring_start_line": 0}, "ck_definitions_docstring_lines"),
+    (
+        DefinitionDecorator,
+        {"definition_position": 9},
+        "fk_definition_decorators_file_id_definitions",
+    ),
+    (FileImport, {"level": -1}, "ck_imports_level_not_negative"),
+    (FileImport, {"parent_position": 9}, "fk_imports_file_id_definitions"),
+    (FileModuleName, {"name": ""}, "ck_module_names_name_not_empty"),
+    (FileModuleName, {"kind": "other"}, "ck_module_names_known_kind"),
+    (FileChunk, {"kind": "other"}, "ck_chunks_known_kind"),
+    (FileChunk, {"qualified_name": ""}, "ck_chunks_name_matches_kind"),
+    (FileChunk, {"kind": "text"}, "ck_chunks_name_matches_kind"),
+    (FileChunk, {"occurrence": 0}, "ck_chunks_occurrence_positive"),
+    (FileChunk, {"part": 0, "split_place": "line"}, "ck_chunks_part_positive"),
+    (FileChunk, {"part": 2}, "ck_chunks_split_place_matches_part"),
+    (FileChunk, {"split_place": "line"}, "ck_chunks_split_place_matches_part"),
+    (FileChunk, {"part": 2, "split_place": "other"}, "ck_chunks_known_split_place"),
+    (FileChunk, {"header_path": ""}, "ck_chunks_header_path_not_empty"),
+    (FileChunk, {"token_count": 0}, "ck_chunks_token_count_positive"),
+    (FileChunk, {"identity": DIGEST[:31]}, "ck_chunks_identity_length"),
+    (FileChunk, {"content_hash": DIGEST[:31]}, "ck_chunks_content_hash_length"),
+    (FileChunk, {"embedding_input_hash": b""}, "ck_chunks_embedding_input_hash_length"),
+    (FileChunk, {}, "uq_chunks_identity_file_id"),
+    (ChunkSpan, {"chunk_position": 9}, "fk_chunk_spans_file_id_chunks"),
+    (ChunkDefinition, {"chunk_position": 9}, "fk_chunk_definitions_file_id_chunks"),
+    (ChunkDefinition, {"definition_position": 9}, "fk_chunk_definitions_file_id_definitions"),
+    (ChunkDefinition, {}, "uq_chunk_definitions_definition_position_file_id_chunk_position"),
+    *(
+        (table, change, f"ck_{table.__tablename__}_range_{unit}")
+        for table in ROWS
+        if "start_byte" in ROWS[table]
+        for change, unit in (
+            ({"start_byte": -1}, "bytes"),
+            ({"start_byte": 8}, "bytes"),
+            ({"start_line": 0}, "lines"),
+            ({"start_line": 2}, "lines"),
+        )
+    ),
+    *(
+        (table, {"position": -1}, f"ck_{table.__tablename__}_position_not_negative")
+        for table in ROWS
+    ),
+]
+
+
+@pytest.mark.parametrize(("table", "change", "constraint"), INVALID)
+def test_invalid_row_of_an_index_is_rejected(
+    table: type[Base],
+    change: dict[str, Any],
+    constraint: str,
+    connection: Connection,
+    file_id: int,
+) -> None:
+    if table in ROWS:
+        values = ROWS[table] | {"file_id": file_id, "position": 1} | change
+        if table is FileChunk and change and "identity" not in change:
+            values["identity"] = hashlib.sha256(b"other").digest()
+        assert_rejected(connection, table, values, constraint)
+        return
+    with pytest.raises(IntegrityError) as error, connection.begin_nested():
+        connection.execute(update(table).values(change))
+    assert diagnostics(error.value).constraint_name == constraint
+
+
+@pytest.mark.parametrize("table", [FileDefinition, FileChunk])
+def test_rows_that_others_refer_to_are_found_by_only_one_index(
+    table: type[Base], migrated: Engine
+) -> None:
+    """Another index that starts with the file made storing a file with 10,000 chunks quadratic."""
+    name = table.__tablename__
+    inspector = inspect(migrated)
+    indexes = [index["column_names"] for index in inspector.get_indexes(name)]
+
+    assert inspector.get_pk_constraint(name)["constrained_columns"] == ["file_id", "position"]
+    assert indexes
+    assert [columns for columns in indexes if columns[0] == "file_id"] == []
+
+
+def test_upgrade_and_downgrade_keep_the_files(new_database: Callable[[], Engine]) -> None:
+    """A database from before the index keeps its files, and no repository counts as indexed."""
+    engine = new_database()
+    migrate(engine, command.upgrade, "0001")
+    with engine.begin() as connection:
+        commit_id = add_commit(connection, add_repository(connection))
+        connection.execute(insert(File).values(commit_id=commit_id, **INCLUDED))
+        before = connection.execute(select(File.__table__)).all()
+    old = schema(engine)
+
+    migrate(engine, command.upgrade, "0002")
+    with engine.connect() as connection:
+        assert connection.execute(select(File.__table__)).all() == before
+        assert count(connection, RepositoryIndex) == 0
+
+    migrate(engine, command.downgrade, "0001")
+    assert schema(engine) == old
+    with engine.connect() as connection:
+        assert connection.execute(select(File.__table__)).all() == before

@@ -12,6 +12,7 @@ import pytest
 
 from app.config import SENSITIVE_FILES, Settings
 from app.ingestion import repository_files
+from app.ingestion.deadline import Deadline
 from app.ingestion.file_filter import SkipReason
 from app.ingestion.repository_fetch import FetchedRepository, git_environment
 from app.ingestion.repository_files import (
@@ -98,7 +99,7 @@ def read(
     return _read_files(
         repository,
         excluded_files=SENSITIVE_FILES,
-        timeout_seconds=timeout_seconds,
+        deadline=Deadline(timeout_seconds),
         max_file_bytes=max_file_bytes,
         max_files=5000,
         max_source_bytes=50 * MB,
@@ -127,7 +128,9 @@ def nested(repository: Repository, leaf: str, levels: int) -> str:
 def test_file_is_described_from_its_raw_bytes(repository: Repository) -> None:
     content = b"first = 1\r\nsecond = 2\r\n"
 
-    results = list(read_files(repository.commit_files({b"main.py": content}), Settings()))
+    results = list(
+        read_files(repository.commit_files({b"main.py": content}), Settings(), Deadline(60))
+    )
 
     assert results == [
         IncludedFile(
@@ -137,6 +140,7 @@ def test_file_is_described_from_its_raw_bytes(repository: Repository) -> None:
             23,
             hashlib.sha256(content).hexdigest(),
             2,
+            content,
         )
     ]
 
@@ -295,7 +299,7 @@ def test_empty_commit_has_no_files(repository: Repository) -> None:
 def test_file_size_limit(repository: Repository) -> None:
     commit = repository.commit_files({b"a.txt": b"a" * MB, b"b.txt": b"b" * (MB + 1)})
 
-    exact, larger = read_files(commit, Settings(max_file_mb=1))
+    exact, larger = read_files(commit, Settings(max_file_mb=1), Deadline(60))
 
     assert included(exact).size_bytes == MB
     assert larger == skipped("b.txt", SkipReason.FILE_TOO_LARGE)
@@ -304,31 +308,33 @@ def test_file_size_limit(repository: Repository) -> None:
 def test_file_count_limit_counts_only_included_files(repository: Repository) -> None:
     files = {b".env": b"", b"a.py": b"", b"b.py": b"", b"c.bin": b"\0", b"uv.lock": b""}
     commit = repository.commit_files(files)
-    assert len(list(read_files(commit, Settings(max_included_files=2)))) == 5
+    assert len(list(read_files(commit, Settings(max_included_files=2), Deadline(60)))) == 5
 
     commit = repository.commit_files(files | {b"d.py": b""})
     with pytest.raises(SourceLimitError, match="more than 2 source files"):
-        list(read_files(commit, Settings(max_included_files=2)))
+        list(read_files(commit, Settings(max_included_files=2), Deadline(60)))
 
 
 def test_skipped_file_limit_counts_only_skipped_files(repository: Repository) -> None:
     files = {b"a.py": b"", b"b.bin": b"\0", b"c.py": b"", b"uv.lock": b""}
     commit = repository.commit_files(files)
-    assert len(list(read_files(commit, Settings(max_skipped_files=2)))) == 4
+    assert len(list(read_files(commit, Settings(max_skipped_files=2), Deadline(60)))) == 4
 
     commit = repository.commit_files(files | {b".env": b""})
     with pytest.raises(SourceLimitError, match="more than 2 skipped files"):
-        list(read_files(commit, Settings(max_skipped_files=2)))
+        list(read_files(commit, Settings(max_skipped_files=2), Deadline(60)))
 
 
 def test_default_skipped_file_limit(repository: Repository) -> None:
     blob = repository.blob(b"target")
     entries = [(LINK, b"%05d" % number, blob) for number in range(50_001)]
 
-    results = read_files(repository.commit(repository.tree(*entries[:-1])), Settings())
+    results = read_files(
+        repository.commit(repository.tree(*entries[:-1])), Settings(), Deadline(60)
+    )
     assert sum(1 for _ in results) == 50_000
     with pytest.raises(SourceLimitError, match="more than 50000 skipped files"):
-        for _ in read_files(repository.commit(repository.tree(*entries)), Settings()):
+        for _ in read_files(repository.commit(repository.tree(*entries)), Settings(), Deadline(60)):
             pass
 
 
@@ -337,21 +343,25 @@ def test_default_file_count_limit(repository: Repository) -> None:
     entries = [(FILE, b"%04d.py" % number, blob) for number in range(5001)]
 
     assert len(
-        list(read_files(repository.commit(repository.tree(*entries[:5000])), Settings()))
+        list(
+            read_files(
+                repository.commit(repository.tree(*entries[:5000])), Settings(), Deadline(60)
+            )
+        )
     ) == (5000)
     with pytest.raises(SourceLimitError, match="more than 5000 source files"):
-        list(read_files(repository.commit(repository.tree(*entries)), Settings()))
+        list(read_files(repository.commit(repository.tree(*entries)), Settings(), Deadline(60)))
 
 
 def test_total_size_limit_counts_only_included_files(repository: Repository) -> None:
     half = b"a" * (MB // 2)
     files = {b"a.txt": half, b"b.txt": half, b"c.bin": b"\0" * MB, b"uv.lock": half}
     commit = repository.commit_files(files)
-    assert len(list(read_files(commit, Settings(max_source_mb=1)))) == 4
+    assert len(list(read_files(commit, Settings(max_source_mb=1), Deadline(60)))) == 4
 
     commit = repository.commit_files(files | {b"d.txt": b"a"})
     with pytest.raises(SourceLimitError, match="total size limit"):
-        list(read_files(commit, Settings(max_source_mb=1)))
+        list(read_files(commit, Settings(max_source_mb=1), Deadline(60)))
 
 
 def test_huge_file_list_is_read_lazily(
@@ -390,6 +400,59 @@ def test_time_limit_includes_the_caller(repository: Repository) -> None:
 
     with pytest.raises(RepositoryReadTimeoutError):
         next(results)
+
+
+def test_time_before_the_first_file_counts_towards_the_deadline(repository: Repository) -> None:
+    results = read_files(repository.commit_files({b"a.py": b""}), Settings(), Deadline(1))
+    time.sleep(1.5)
+
+    with pytest.raises(RepositoryReadTimeoutError):
+        next(results)
+
+
+def test_git_that_sends_nothing_stops_at_the_shared_deadline(repository: Repository) -> None:
+    """Other steps use the deadline before the first file, such as deleting an old index."""
+    commit = repository.commit(nested(repository, repository.tree(), levels=12))
+    started = time.monotonic()
+    results = read_files(commit, Settings(), Deadline(6))
+    time.sleep(5)
+
+    with pytest.raises(RepositoryReadTimeoutError):
+        next(results)
+
+    # A limit that starts again with the first file would end after 11 seconds.
+    assert time.monotonic() - started < 10
+
+
+@pytest.mark.parametrize("started_in_time", [0, 1])
+def test_git_is_not_started_after_the_deadline(
+    started_in_time: int,
+    repository: Repository,
+    processes: list[subprocess.Popen[bytes]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    commit = repository.commit_files({b"a.py": b""})
+    clock = [100.0]
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    results = read_files(commit, Settings(), Deadline(600))
+    start = repository_files._GitReader._start
+
+    def start_slowly(
+        self: repository_files._GitReader, git: str, *arguments: str
+    ) -> subprocess.Popen[bytes]:
+        process = start(self, git, *arguments)
+        clock[0] = 701.0
+        return process
+
+    monkeypatch.setattr(repository_files._GitReader, "_start", start_slowly)
+    if started_in_time == 0:
+        clock[0] = 701.0
+
+    with pytest.raises(RepositoryReadTimeoutError):
+        next(results)
+
+    assert len(processes) == started_in_time
+    assert None not in [process.poll() for process in processes]
 
 
 @pytest.mark.parametrize(

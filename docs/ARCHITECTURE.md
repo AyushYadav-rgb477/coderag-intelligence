@@ -1,7 +1,7 @@
 # Architecture
 
-The planned design of CodeRAG Intelligence. Only `ingestion` and parts of `database` exist so
-far, so most of this document describes what will be built. Update it in the same pull request as any change to the design.
+The planned design of CodeRAG Intelligence. Only `ingestion`, `parsers`, `chunking` and
+parts of `database` exist so far, so most of this document describes what will be built. Update it in the same pull request as any change to the design.
 
 - Reasons and alternatives for each major decision are in [decisions/](decisions/README.md).
 - Requirement IDs refer to [REQUIREMENTS.md](REQUIREMENTS.md).
@@ -102,8 +102,53 @@ erDiagram
 
 Both hashes are SHA-256 digests, of the path's and the file's original bytes in Git. Database
 constraints reject duplicates, invalid values and rows that mix included and skipped files.
-Deleting a repository deletes its commits and files. Migrations create the tables. See
+Deleting a repository deletes its commits, files and index. Migrations create the tables. See
 [ADR 0009](decisions/0009-database-access-and-migrations.md).
+
+### Index tables
+
+```mermaid
+erDiagram
+    repositories ||--o| repository_indexes : "has at most one"
+    commits ||--o| repository_indexes : "is named by"
+    repository_indexes ||--o{ indexed_files : contains
+    files ||--o| indexed_files : "is indexed as"
+    indexed_files ||--o{ diagnostics : has
+    indexed_files ||--o{ definitions : has
+    indexed_files ||--o{ imports : has
+    indexed_files ||--o{ module_names : has
+    indexed_files ||--o{ chunks : has
+    definitions ||--o{ definition_decorators : has
+    chunks ||--|{ chunk_spans : "has in order"
+    chunks ||--o{ chunk_definitions : has
+    definitions ||--o{ chunk_definitions : "is in"
+    repository_indexes {
+        bigint repository_id PK
+        bigint commit_id FK "the indexed commit"
+        int chunker_version
+        int target_tokens
+    }
+    indexed_files {
+        bigint file_id PK
+        bigint commit_id FK
+        text parse_outcome "empty without a parser"
+        bigint diagnostic_count
+        boolean has_statement_starts "false if split at lines"
+    }
+    chunks {
+        bigint file_id PK
+        int position PK
+        bytea identity "unique in the file"
+        bytea content_hash
+        bytea embedding_input_hash
+        int token_count
+    }
+```
+
+The row in `repository_indexes` is the only answer to the question which commit is indexed. It also
+exists for a commit without files. Everything below it is deleted with it. All other rows have the key
+of their file and a position in source order. The source text itself stays in Git. See
+[ADR 0018](decisions/0018-storing-symbols-and-chunks.md).
 
 ## Pipeline A: ingestion and indexing
 
@@ -141,14 +186,13 @@ flowchart TD
 
 If any step fails, the job records the error and the new version is not published.
 
-The first four steps exist and run from the command line. The parser and the
-chunker exist too, but the ingestion does not use them yet. The four steps work as one unit:
+The steps up to parsing and chunking exist and run from the command line. They work as one unit:
 
 ```mermaid
 flowchart TD
     lock[Lock the folders, then the database] --> recover[Settle an interrupted ingestion]
     recover --> fetch[Fetch into a temporary folder]
-    fetch --> store[Store metadata in one open transaction]
+    fetch --> store[Read, parse, chunk and store each file in one open transaction]
     store --> move[Move the new folder into place, keep the old one]
     move --> commit{Commit}
     commit -->|Stored| clean[Delete the old folder]
@@ -156,7 +200,8 @@ flowchart TD
     commit -->|Not known| keep[Keep both folders for recovery]
 ```
 
-See [ADR 0010](decisions/0010-atomic-ingestion-and-recovery.md).
+See [ADR 0010](decisions/0010-atomic-ingestion-and-recovery.md). Fetching and indexing each have their
+own time limit. If the one for indexing passes before the commit, the old index stays.
 
 ## Pipeline B: query processing
 
@@ -267,7 +312,9 @@ machine. With Ollama they stay on it.
 |---|---|
 | Database connection breaks during the commit | PostgreSQL is asked for the result on a new connection. If that fails too, both folders are kept and the next ingestion settles them |
 | Clone, parse or embedding job fails | The job shows the error, and any earlier index version stays available |
-| One file cannot be parsed | It is chunked as plain text and recorded |
+| One file cannot be parsed | It is chunked as plain text, and the reason is stored and reported |
+| The parser process cannot start, or its memory limit cannot be set | The ingestion fails, and the index from before stays |
+| Indexing takes longer than its time limit | The ingestion fails, and the index from before stays |
 | The parser crashes or takes too long | The file is reported as failed, and the next file gets a new parser process |
 | A file has too many symbols, too long names or a too large result | The whole file is reported as failed. Its symbols are never cut off silently |
 | Qdrant is unavailable | Questions fail with a clear error and do not silently use BM25 only |
@@ -284,5 +331,6 @@ These facts are not verified yet. Do not treat them as settled.
 | BM25 library. `rank-bm25` had its last release in 2022, and `bm25s` is actively released | M4 |
 | How often the reranker cuts off chunks, and whether it helps with code | M4 |
 | Groq account limits and the exact model | M6 |
+| How many ingestions may run at once, and what happens to further requests. ADR 0018 has the measurements | Before M6.5 or any other API can start an ingestion |
 | Speed and quality of small Ollama models on the owner's CPU | M6 |
 | Whether free cloud hosting can run the whole application | M13 |

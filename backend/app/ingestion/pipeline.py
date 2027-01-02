@@ -1,4 +1,4 @@
-"""Ingestion of one repository: fetch it, filter its files and store their metadata."""
+"""Ingestion of one repository: fetch it, and store its files, symbols and chunks."""
 
 import logging
 import time
@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from sqlalchemy import Connection, Engine
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.chunking.chunker import Chunker
+from app.chunking.tokenizer import EmbeddingTokenizer
 from app.config import Settings
 from app.database.ingestion import (
     FileSummary,
@@ -18,11 +20,14 @@ from app.database.ingestion import (
     store_files,
     was_committed,
 )
+from app.ingestion.deadline import Deadline
+from app.ingestion.file_processing import process_files
 from app.ingestion.repository_fetch import BYTES_PER_MB, fetch_repository
 from app.ingestion.repository_files import read_files
 from app.ingestion.repository_reference import RepositoryReference, parse_reference
 from app.ingestion.repository_storage import RepositoryStorage, RepositoryStorageError
 from app.ingestion.repository_url import RepositoryURL, parse_repository_url
+from app.parsers.parser_process import ParserProcess
 
 logger = logging.getLogger(__name__)
 
@@ -47,14 +52,19 @@ class IngestionResult:
 def ingest_repository(
     url: str, reference: str | None, settings: Settings, engine: Engine
 ) -> IngestionResult:
-    """Fetch one commit and store its metadata, completely or not at all.
+    """Fetch one commit and make it the index of the repository, completely or not at all.
 
-    Ingesting a commit again replaces its files. A branch means its latest commit.
+    The symbols and chunks of the commit that was indexed before are deleted, also if it is the same
+    one. After an error, the old index stays. A branch means its latest commit.
+
+    A file that cannot be parsed is stored as plain text chunks, and the result counts it.
 
     Raises:
         InvalidRepositoryURLError, InvalidReferenceError: The input is not valid.
         RepositoryBusyError: Another process is ingesting the repository.
         RepositoryFetchError, RepositoryReadError: Fetching or reading failed.
+        IndexingTimeoutError: Indexing took too long.
+        ParserProcessError: The parser process cannot be used.
         RepositoryStorageError: A folder could not be changed.
         IngestionOutcomeUnknownError: It is not known whether the metadata was stored.
         SQLAlchemyError: The database failed, and nothing was stored.
@@ -63,13 +73,14 @@ def ingest_repository(
     repository = parse_repository_url(url)
     parsed_reference = parse_reference(reference)
     storage = RepositoryStorage(repository, settings.data_dir)
+    chunker = Chunker(EmbeddingTokenizer(), settings.chunk_target_tokens)
 
     # The database lock ends with its session, but this process may still be changing folders then.
     # The file lock covers that. Always take the file lock first.
     with storage.lock(), repository_lock(engine, repository.url) as connection:
         storage.recover(lambda transaction_id: was_committed(connection, transaction_id))
         commit_sha, summary = _ingest(
-            repository, parsed_reference, settings, engine, connection, storage
+            repository, parsed_reference, settings, engine, connection, storage, chunker
         )
     return IngestionResult(repository.url, commit_sha, summary, time.monotonic() - started)
 
@@ -81,25 +92,36 @@ def _ingest(
     engine: Engine,
     connection: Connection,
     storage: RepositoryStorage,
+    chunker: Chunker,
 ) -> tuple[str, FileSummary]:
     with storage.staging() as staging:
         fetched = fetch_repository(repository, reference, settings, staging / "repository.git")
+        deadline = Deadline(settings.index_timeout_seconds)
         # Everything from here to the commit is one transaction. An error before the commit undoes
         # it, because the lock ends with a rollback or a closed connection.
         # Closing stops Git after an error. On Windows its folder cannot be deleted while it runs.
-        with closing(read_files(fetched, settings)) as files:
+        # The parser process ends here too, which gives its memory back before the commit.
+        with (
+            closing(read_files(fetched, settings, deadline)) as files,
+            ParserProcess(settings.parse_timeout_seconds, settings.parser_memory_mb) as parser,
+        ):
             summary = store_files(
                 connection,
                 repository.url,
                 fetched.commit_sha,
-                files,
+                process_files(files, parser, chunker, repository, fetched.commit_sha, deadline),
                 # Reuse the limit for one path instead of adding another limit.
                 max_batch_bytes=settings.max_file_mb * BYTES_PER_MB,
+                target_tokens=settings.chunk_target_tokens,
+                deadline=deadline,
             )
+        deadline.check()
         # This also proves that the database connection still exists.
         transaction_id = current_transaction_id(connection)
+        deadline.check()
         storage.replace(fetched.path, fetched.commit_sha, transaction_id)
         try:
+            deadline.check()  # The folders can be changed back only inside this block.
             _commit(connection)
         except BaseException as error:
             stored = _check_commit(error, engine, connection, repository, storage, transaction_id)

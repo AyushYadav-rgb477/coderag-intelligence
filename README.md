@@ -66,7 +66,7 @@ it in `.env` later does not change it in the database.
 |---|---|
 | Stop the database and keep its data | `docker compose down` |
 | Undo the last migration, **which deletes the data in its tables** | `uv run alembic downgrade -1` |
-| Create a migration after changing the models | `uv run alembic revision --autogenerate --rev-id 0002 -m "description"` |
+| Create a migration after changing the models | `uv run alembic revision --autogenerate --rev-id 0003 -m "description"` |
 
 Alembic does not detect changed check constraints. Add those to the migration by hand. A test
 compares the result with the models.
@@ -79,9 +79,20 @@ Start the database and create its tables first. Then run this from `backend`:
 uv run python -m app.ingestion https://github.com/pallets/flask
 ```
 
-This fetches the latest commit of the default branch and stores its file metadata. It prints the
-commit, the number of included files and why other files were skipped. To choose a branch or a full
-commit SHA, add `--ref main`. Running the command again replaces the metadata of the same commit.
+This fetches the latest commit of the default branch and indexes it: it stores the files, the symbols of
+Python files, and chunks of all files. It prints the commit, what was stored, and why other files were
+skipped. To choose a branch or a full commit SHA, add `--ref main`. After pulling a new version of this
+project, run `uv run alembic upgrade head` first.
+
+Only the commit that was indexed last has symbols and chunks. Indexing it again, or indexing another
+commit, replaces them. Older commits keep only their file metadata.
+
+A file that cannot be parsed does not stop the ingestion. It is stored as plain text chunks without
+symbols, and a line that starts with `Warning` tells how many files this affects and why. Files with syntax
+errors, and very large files whose code is split at lines, get such a line too.
+
+Indexing stops after `CODERAG_INDEX_TIMEOUT_SECONDS`, 600 by default. Nothing is stored then, and the index
+from before stays. Repositories with many large documents take longest.
 
 An ingestion is stored completely or not at all. The exit code is 0 for success, 1 for an error, 2 for
 wrong arguments and 3 if the database connection broke and the result is not known.

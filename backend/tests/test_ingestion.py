@@ -7,38 +7,47 @@ import os
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Generator, Iterator
+from collections.abc import Callable, Generator, Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 import pytest
-from alembic import command
-from database_helpers import migrate
 from git_helpers import commit_file, git
-from local_ingestion import fetch_from
-from pydantic import SecretStr
-from sqlalchemy import Connection, Engine, create_engine, event, select, text
+from ingestion_helpers import (
+    URL,
+    assert_unlocked,
+    end_session,
+    file_ids,
+    file_versions,
+    ids,
+    lose_connection,
+    other_engine,
+    rows,
+    stored_commit,
+)
+from sqlalchemy import Connection, Engine, event, select, text
 from sqlalchemy.exc import IntegrityError, OperationalError
 
 from app.config import Settings
-from app.database import ingestion as database_ingestion
+from app.database import batches
 from app.database.engine import create_database_engine
 from app.database.ingestion import (
+    FileSummary,
     RepositoryBusyError,
     current_transaction_id,
     repository_lock,
     store_files,
     was_committed,
 )
-from app.database.models import Commit, File, Repository
+from app.database.models import File
 from app.ingestion import pipeline, repository_storage
 from app.ingestion.__main__ import FAILED, OUTCOME_UNKNOWN, main
+from app.ingestion.deadline import Deadline
 from app.ingestion.file_filter import SkipReason
 from app.ingestion.pipeline import (
     IngestionOutcomeUnknownError,
     IngestionResult,
-    ingest_repository,
 )
 from app.ingestion.repository_fetch import (
     BYTES_PER_MB,
@@ -50,144 +59,9 @@ from app.ingestion.repository_files import IncludedFile, SkippedFile, SourceLimi
 from app.ingestion.repository_storage import RepositoryStorage, RepositoryStorageError
 from app.ingestion.repository_url import parse_repository_url
 
-URL = "https://github.com/owner/name"
 # Fixed values prove that Windows and Linux give the same hashes.
 CONTENT_HASH = "0a6b2723863928e3231a2ff13125b2491a9a7dc872d92d1668e29ec357473653"
 PATH_HASH = "315e4e00837189b377cdda3d5f8adbbb711d30c06ee3bb490f0468e3b502e590"
-
-Row = tuple[Any, ...]
-
-
-@pytest.fixture(scope="module")
-def database(new_database: Callable[[], Engine]) -> Engine:
-    engine = new_database()
-    migrate(engine, command.upgrade, "head")
-    return engine
-
-
-@pytest.fixture
-def settings(database: Engine, tmp_path: Path) -> Settings:
-    url = database.url
-    assert url.host and url.port and url.database and url.username
-    assert isinstance(url.password, str)
-    return Settings(
-        data_dir=tmp_path / "data",
-        database_host=url.host,
-        database_port=url.port,
-        database_name=url.database,
-        database_user=url.username,
-        database_password=SecretStr(url.password),
-    )
-
-
-@pytest.fixture
-def engine(database: Engine, settings: Settings) -> Iterator[Engine]:
-    """An engine that the application creates, on an empty test database."""
-    with database.begin() as connection:
-        connection.execute(text("TRUNCATE repositories CASCADE"))
-    engine = create_database_engine(settings)
-    yield engine
-    engine.dispose()
-
-
-@pytest.fixture
-def source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A local repository that is fetched in place of the one on GitHub."""
-    repository = tmp_path / "source"
-    (repository / "src").mkdir(parents=True)
-    git(repository, "init", "--quiet", "--initial-branch=main")
-    (repository / ".env").write_bytes(b"PASSWORD=x\n")
-    (repository / "image.png").write_bytes(b"\x89PNG\0")
-    commit_file(repository, "src/first.py", b"first = 1\r\n")
-
-    monkeypatch.setattr(pipeline, "fetch_repository", fetch_from(repository))
-    return repository
-
-
-@pytest.fixture
-def storage(settings: Settings) -> RepositoryStorage:
-    return RepositoryStorage(parse_repository_url(URL), settings.data_dir)
-
-
-@pytest.fixture
-def ingest(engine: Engine, settings: Settings, source: Path) -> Callable[..., IngestionResult]:
-    def run(reference: str | None = None, **changes: Any) -> IngestionResult:
-        return ingest_repository(URL, reference, settings.model_copy(update=changes), engine)
-
-    return run
-
-
-def rows(engine: Engine) -> list[Row]:
-    """All stored file metadata, without the generated IDs."""
-    statement = (
-        select(
-            Repository.url,
-            Commit.commit_sha,
-            File.path,
-            File.path_hash,
-            File.skip_reason,
-            File.language,
-            File.size_bytes,
-            File.content_hash,
-            File.line_count,
-        )
-        .join(Commit, Commit.repository_id == Repository.id)
-        .join(File, File.commit_id == Commit.id)
-        .order_by(Commit.commit_sha, File.path_hash)
-    )
-    with engine.connect() as connection:
-        return [tuple(row) for row in connection.execute(statement)]
-
-
-def ids(engine: Engine) -> tuple[list[Row], list[Row]]:
-    with engine.connect() as connection:
-        repositories = connection.execute(select(Repository.id, Repository.url)).all()
-        commits = connection.execute(select(Commit.id, Commit.commit_sha)).all()
-    return [tuple(row) for row in repositories], [tuple(row) for row in commits]
-
-
-def file_versions(engine: Engine) -> dict[tuple[str, str], tuple[int, str]]:
-    """The ID of every file by commit and path, with the number of the transaction that wrote it."""
-    statement = select(Commit.commit_sha, File.path, File.id, text("files.xmin::text")).join(
-        Commit, Commit.id == File.commit_id
-    )
-    with engine.connect() as connection:
-        return {(sha, path): (id_, xmin) for sha, path, id_, xmin in connection.execute(statement)}
-
-
-def file_ids(engine: Engine) -> dict[tuple[str, str], int]:
-    return {key: id_ for key, (id_, _) in file_versions(engine).items()}
-
-
-def stored_commit(storage: RepositoryStorage) -> str | None:
-    """The commit in the data folder, after checking that nothing else is left."""
-    folder = storage.path.parent
-    # The lock file always stays.
-    assert set(folder.iterdir()) - {storage.path} == {storage.lock_file}
-    return git(storage.path, "rev-parse", FETCHED_REF) if storage.path.exists() else None
-
-
-def assert_unlocked(engine: Engine, storage: RepositoryStorage) -> None:
-    other = other_engine(engine)
-    with storage.lock(), repository_lock(other, URL):
-        pass
-    other.dispose()
-
-
-def other_engine(engine: Engine) -> Engine:
-    """An engine with its own connections, like another process."""
-    return create_engine(engine.url)
-
-
-def end_session(engine: Engine, connection: Connection) -> None:
-    """Break a connection from the server's side."""
-    pid = connection.execute(text("SELECT pg_backend_pid()")).scalar_one()
-    other = other_engine(engine)
-    with other.connect() as administrator:
-        # Wait up to five seconds, so that the session has really ended.
-        ended = administrator.execute(text("SELECT pg_terminate_backend(:pid, 5000)"), {"pid": pid})
-        assert ended.scalar_one()
-    other.dispose()
 
 
 def test_metadata_of_a_commit_is_stored(
@@ -261,9 +135,26 @@ def test_changed_filter_settings_update_the_files_and_keep_their_ids(
     assert (ids(engine), file_ids(engine)) == before
 
 
+def store_uncommitted(
+    connection: Connection,
+    files: Iterable[SkippedFile],
+    commit_sha: str = "a" * 40,
+    max_batch_bytes: int = BYTES_PER_MB,
+) -> FileSummary:
+    return store_files(
+        connection,
+        URL,
+        commit_sha,
+        files,
+        max_batch_bytes=max_batch_bytes,
+        target_tokens=256,
+        deadline=Deadline(60),
+    )
+
+
 def store(engine: Engine, files: list[SkippedFile], commit_sha: str = "a" * 40) -> None:
     with engine.connect() as connection:
-        store_files(connection, URL, commit_sha, files, max_batch_bytes=BYTES_PER_MB)
+        store_uncommitted(connection, files, commit_sha)
         connection.commit()
 
 
@@ -316,7 +207,7 @@ def test_failure_undoes_updates_and_deletions(engine: Engine) -> None:
 
     changed = [SkippedFile(f"{n}", f"{n:064x}", SkipReason.LFS_POINTER) for n in range(2000)]
     with engine.connect() as connection:
-        store_files(connection, URL, "a" * 40, changed, max_batch_bytes=BYTES_PER_MB)
+        store_uncommitted(connection, changed)
         reasons = connection.execute(select(File.skip_reason)).scalars().all()
         assert reasons == ["lfs_pointer"] * 2000
         connection.rollback()
@@ -385,7 +276,7 @@ def test_batches_are_limited_by_rows_and_path_bytes(engine: Engine) -> None:
     files = [SkippedFile(path, f"{n:064x}", SkipReason.BINARY) for n, path in enumerate(paths)]
     event.listen(engine, "before_cursor_execute", record)
     with engine.connect() as connection:
-        summary = store_files(connection, URL, "a" * 40, files, max_batch_bytes=10)
+        summary = store_uncommitted(connection, files, max_batch_bytes=10)
 
     assert batches == [["aaaa", "bbbbbb"], ["c"], ["d" * 11], ["éé", "ffffff"], ["g"]]
     assert summary.skipped == {SkipReason.BINARY: 7}
@@ -403,7 +294,7 @@ def test_batch_row_limit(rows_in_batch: int, engine: Engine) -> None:
     event.listen(engine, "before_cursor_execute", record)
     files = [SkippedFile("a", f"{n:064x}", SkipReason.BINARY) for n in range(rows_in_batch)]
     with engine.connect() as connection:
-        store_files(connection, URL, "a" * 40, files, max_batch_bytes=BYTES_PER_MB)
+        store_uncommitted(connection, files)
 
     assert sizes == ([1000, 1] if rows_in_batch == 1001 else [rows_in_batch])
 
@@ -424,7 +315,7 @@ def test_escaped_path_above_the_batch_limit_gets_its_own_batch(engine: Engine) -
     ]
     event.listen(engine, "before_cursor_execute", record)
     with engine.connect() as connection:
-        store_files(connection, URL, "a" * 40, files, max_batch_bytes=10)
+        store_uncommitted(connection, files, max_batch_bytes=10)
         connection.commit()
 
     assert batches == [["a"], [escaped], ["b", "c"]]
@@ -521,20 +412,6 @@ def test_commit_that_postgresql_rejects_changes_nothing(
     assert (rows(engine), ids(engine)) == before
     assert stored_commit(storage) == old
     assert_unlocked(engine, storage)
-
-
-def lose_connection(engine: Engine, *, stored: bool) -> Callable[[Connection], None]:
-    """Return a commit that breaks the connection before or after PostgreSQL stored the data."""
-
-    def commit(connection: Connection) -> None:
-        if stored:
-            connection.commit()
-        end_session(engine, connection)
-        # Fails with the same error in both cases.
-        connection.commit()
-        connection.execute(text("SELECT 1"))
-
-    return commit
 
 
 @pytest.mark.parametrize("ingested_before", [False, True])
@@ -1116,4 +993,4 @@ def test_command_explains_a_missing_migration(
 
 
 def test_row_limit_is_the_approved_one() -> None:
-    assert database_ingestion.BATCH_ROWS == 1000
+    assert batches.BATCH_ROWS == 1000

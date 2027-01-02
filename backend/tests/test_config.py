@@ -54,6 +54,7 @@ def test_invalid_value_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
         "CODERAG_MAX_INCLUDED_FILES",
         "CODERAG_MAX_SOURCE_MB",
         "CODERAG_MAX_SKIPPED_FILES",
+        "CODERAG_INDEX_TIMEOUT_SECONDS",
         "CODERAG_PARSE_TIMEOUT_SECONDS",
         "CODERAG_PARSER_MEMORY_MB",
     ],
@@ -77,8 +78,12 @@ def test_default_source_limits() -> None:
     assert settings.max_skipped_files == 50_000
 
 
-def test_default_parse_timeout() -> None:
-    assert Settings().parse_timeout_seconds == 10
+def test_default_time_limits() -> None:
+    settings = Settings()
+
+    assert settings.fetch_timeout_seconds == 120
+    assert settings.index_timeout_seconds == 600
+    assert settings.parse_timeout_seconds == 10
 
 
 def test_memory_of_the_parser(monkeypatch: pytest.MonkeyPatch) -> None:

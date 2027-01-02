@@ -11,10 +11,11 @@ import subprocess
 import threading
 from collections.abc import Generator, Iterator, Sequence
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import IO
 
 from app.config import Settings
+from app.ingestion.deadline import Deadline, IndexingTimeoutError
 from app.ingestion.file_filter import SkipReason, content_skip_reason, path_skip_reason
 from app.ingestion.languages import detect_language
 from app.ingestion.repository_fetch import (
@@ -36,8 +37,8 @@ class RepositoryReadError(Exception):
     """The files could not be read. The message can be shown to users."""
 
 
-class RepositoryReadTimeoutError(RepositoryReadError):
-    """Reading took longer than the time limit."""
+class RepositoryReadTimeoutError(IndexingTimeoutError, RepositoryReadError):
+    """The time limit passed while files were read."""
 
 
 class SourceLimitError(RepositoryReadError):
@@ -46,7 +47,11 @@ class SourceLimitError(RepositoryReadError):
 
 @dataclass(frozen=True, slots=True)
 class IncludedFile:
-    """A source file to index. The size and hashes describe the exact bytes in the commit."""
+    """A source file to index. The size and hashes describe the exact bytes in the commit.
+
+    ``content`` are these bytes. Never collect the files of a commit, because all of them together
+    can need much memory.
+    """
 
     path: str
     path_sha256: str
@@ -54,6 +59,7 @@ class IncludedFile:
     size_bytes: int
     sha256: str
     line_count: int
+    content: bytes = field(repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,7 +84,7 @@ class _Entry:
 
 
 def read_files(
-    repository: FetchedRepository, settings: Settings
+    repository: FetchedRepository, settings: Settings, deadline: Deadline
 ) -> Generator[IncludedFile | SkippedFile]:
     """Yield every file of the commit in the byte order of its path.
 
@@ -86,8 +92,7 @@ def read_files(
     paths. A limit can be exceeded after some files were yielded. Discard them in that case,
     because the repository is rejected as a whole. Close the generator to stop Git early.
 
-    The time limit is ``fetch_timeout_seconds``, counted again from the first file. It includes
-    the time that the caller needs for each file.
+    Reading stops at the deadline, which includes the time that the caller needs for each file.
 
     Raises:
         SourceLimitError: The files exceed a limit for their number or total size.
@@ -97,7 +102,7 @@ def read_files(
     return _read_files(
         repository,
         excluded_files=settings.excluded_files,
-        timeout_seconds=settings.fetch_timeout_seconds,
+        deadline=deadline,
         max_file_bytes=settings.max_file_mb * BYTES_PER_MB,
         max_files=settings.max_included_files,
         max_source_bytes=settings.max_source_mb * BYTES_PER_MB,
@@ -109,7 +114,7 @@ def _read_files(
     repository: FetchedRepository,
     *,
     excluded_files: Sequence[str],
-    timeout_seconds: float,
+    deadline: Deadline,
     max_file_bytes: int,
     max_files: int,
     max_source_bytes: int,
@@ -118,7 +123,7 @@ def _read_files(
     file_count = 0
     skipped_count = 0
     source_bytes = 0
-    with _GitReader(repository, timeout_seconds) as git:
+    with _GitReader(repository, deadline) as git:
         # One path may be as long as one file. This bounds the memory for an unfinished path.
         for entry in git.entries(max_path_bytes=max_file_bytes):
             result = _read_entry(git, entry, excluded_files, max_file_bytes)
@@ -171,6 +176,7 @@ def _read_entry(
         size_bytes=len(content),
         sha256=hashlib.sha256(content).hexdigest(),
         line_count=_count_lines(content),
+        content=content,
     )
 
 
@@ -182,16 +188,15 @@ def _count_lines(content: bytes) -> int:
 class _GitReader:
     """Two Git processes for one commit: one lists the files and one returns their content.
 
-    Both are stopped when the time limit passes or the ``with`` block ends.
+    Both are stopped when the deadline passes or the ``with`` block ends.
     """
 
-    def __init__(self, repository: FetchedRepository, timeout_seconds: float) -> None:
+    def __init__(self, repository: FetchedRepository, deadline: Deadline) -> None:
         self._repository = repository
         self._processes: list[subprocess.Popen[bytes]] = []
         self._expired = threading.Event()
-        # A read from a pipe has no timeout of its own. Stopping Git ends the read.
-        self._timer = threading.Timer(timeout_seconds, self._expire)
-        self._timer.daemon = True
+        self._deadline = deadline
+        self._timer: threading.Timer | None = None
 
     def __enter__(self) -> "_GitReader":
         git = shutil.which("git")
@@ -202,6 +207,10 @@ class _GitReader:
                 git, "ls-tree", "-r", "-z", "--long", "--full-tree", self._repository.commit_sha
             )
             self._contents = self._start(git, "cat-file", "--batch")
+            # A read from a pipe has no timeout of its own. Stopping Git ends the read. Other steps
+            # can use the deadline before this one starts, so ask only now how much time is left.
+            self._timer = threading.Timer(self._deadline.remaining(), self._expire)
+            self._timer.daemon = True
             self._timer.start()
         except BaseException:
             self._stop()
@@ -209,8 +218,8 @@ class _GitReader:
         return self
 
     def __exit__(self, *_: object) -> None:
-        self._timer.cancel()
-        if self._timer.is_alive():
+        if self._timer is not None:
+            self._timer.cancel()
             self._timer.join()
         self._stop()
 
@@ -251,6 +260,7 @@ class _GitReader:
         return content[:-1]
 
     def _start(self, git: str, *arguments: str) -> subprocess.Popen[bytes]:
+        self._check_time()
         path = self._repository.path
         process = subprocess.Popen(  # noqa: S603 - a fixed command without a shell
             [git, f"--git-dir={path}", *arguments],
@@ -267,10 +277,8 @@ class _GitReader:
         return process
 
     def _check_time(self) -> None:
-        if self._expired.is_set():
-            raise RepositoryReadTimeoutError(
-                "Reading the repository's files took longer than the time limit."
-            )
+        if self._expired.is_set() or self._deadline.remaining() == 0:
+            raise RepositoryReadTimeoutError
 
     def _expire(self) -> None:
         self._expired.set()
