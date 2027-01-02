@@ -52,7 +52,7 @@ for the time of a whole request.
    settings and no points. An index that exists with other settings is an error there too, because creating it
    again would replace it.
 10. Everything else that differs is an `IncompatibleCollectionError`: dimensions, distance, number type,
-    quantization, sparse vectors, metadata, or a missing or different index of a ready collection. Nothing is
+    quantization, sparse vectors, metadata with another value or JSON type, or a missing or different index of a ready collection. Nothing is
     changed, deleted or created again. The owner has to decide what happens with the data.
 11. Several processes can do this at once. Creating the same collection or index twice is harmless, and the
     points are counted before the state is read, so a process that is slower sees `ready`.
@@ -61,7 +61,10 @@ for the time of a whole request.
 
 12. `CODERAG_QDRANT_TIMEOUT_SECONDS`, 10 by default, limits **one whole request**: connecting, sending,
     waiting and receiving together. The timeout of HTTPX starts again with every piece of data, so a server
-    that sends one byte every 9 seconds would never reach it. `TimedTransport` has one end for all of them.
+    that sends one byte every 9 seconds would never reach it. `TimedTransport` has one end for all of them,
+    and its time starts when the request does. Every request opens its own connection. A pool would add a wait
+    for a free one, and its usual size of 10 would be another limit. So nothing here limits how many requests
+    run at once, and the callers decide this.
 13. The limit does not include work in Python before and after the request, such as building its JSON. An
     operation with several requests can take longer. `prepare_collection` sends at most 9, so at most 90
     seconds.
@@ -71,15 +74,18 @@ for the time of a whole request.
     and `upsert` sends one request. `upload_points` and `upload_collection` of the client repeat failed requests
     up to three times and wait without a limit if the server is busy, so a test forbids them.
 16. The version check of the client is off. It runs in a thread outside the transport, uses proxies from the
-    environment and only warns. `check_server` does the same comparison inside the limits, and a version that
+    environment and only warns. `check_server` has the same rule inside the limits, and a version that
     does not fit is an error.
 
 ### The API key
 
 17. The key is sent without encryption, so the host is fixed to `127.0.0.1` and is not a setting. Proxies from
     the environment are ignored, and redirects are not followed. Both would receive the key.
-18. Errors of the client are replaced and not attached, because they refer to the request with its headers. A
+18. Errors of the client are replaced and not shown, because they refer to the request with its headers. A
     key with characters that cannot be sent is rejected before, because the HTTP library would repeat it.
+19. A server gets the key with every request and could send it back. So no text from the server is part of an
+    error, not even its version. Importing the transport sets the loggers `httpcore.connection` and
+    `httpcore.http11` to the level INFO, because at DEBUG they write the headers of answers to the log.
 
 ## Measurements
 

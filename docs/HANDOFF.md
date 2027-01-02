@@ -42,6 +42,7 @@ refer to it.
 - Never delete or change an incompatible collection automatically. Increase `SCHEMA_VERSION` with every change of
   the payload, the point IDs or the indexes.
 - Put nothing except IDs and hashes into the payload.
+- Never put text from the Qdrant server into an error or a log, because it can contain the API key.
 - Everything except vectors must work without `CODERAG_QDRANT_API_KEY`, also `docker compose up`.
 - Upgrade the Qdrant server and client together, and check `TimedTransport` with new versions of HTTPX and HTTPCore.
 - Use the embedding model only through `EmbeddingModel` in `embeddings/model.py`. Embed chunks with
@@ -192,6 +193,7 @@ Run the [backend checks](../README.md#backend-checks) and
 ## Known limitations and open questions
 
 - Nothing deletes the vectors of old builds yet, and nothing moves them to a new embedding model or schema version.
+- Nothing limits how many requests to Qdrant run at once. Consider this together with concurrent ingestions.
 - Killing Qdrant during a write, and the accuracy of its vector index, were not tested.
 - Threads that share one embedding model can wait for its lock longer than their deadline
   ([issue 52](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/52)). Solve this before anything embeds
