@@ -102,7 +102,7 @@ def read_files(
     return _read_files(
         repository,
         excluded_files=settings.excluded_files,
-        timeout_seconds=deadline.remaining(),
+        deadline=deadline,
         max_file_bytes=settings.max_file_mb * BYTES_PER_MB,
         max_files=settings.max_included_files,
         max_source_bytes=settings.max_source_mb * BYTES_PER_MB,
@@ -114,7 +114,7 @@ def _read_files(
     repository: FetchedRepository,
     *,
     excluded_files: Sequence[str],
-    timeout_seconds: float,
+    deadline: Deadline,
     max_file_bytes: int,
     max_files: int,
     max_source_bytes: int,
@@ -123,7 +123,7 @@ def _read_files(
     file_count = 0
     skipped_count = 0
     source_bytes = 0
-    with _GitReader(repository, timeout_seconds) as git:
+    with _GitReader(repository, deadline) as git:
         # One path may be as long as one file. This bounds the memory for an unfinished path.
         for entry in git.entries(max_path_bytes=max_file_bytes):
             result = _read_entry(git, entry, excluded_files, max_file_bytes)
@@ -188,16 +188,15 @@ def _count_lines(content: bytes) -> int:
 class _GitReader:
     """Two Git processes for one commit: one lists the files and one returns their content.
 
-    Both are stopped when the time limit passes or the ``with`` block ends.
+    Both are stopped when the deadline passes or the ``with`` block ends.
     """
 
-    def __init__(self, repository: FetchedRepository, timeout_seconds: float) -> None:
+    def __init__(self, repository: FetchedRepository, deadline: Deadline) -> None:
         self._repository = repository
         self._processes: list[subprocess.Popen[bytes]] = []
         self._expired = threading.Event()
-        # A read from a pipe has no timeout of its own. Stopping Git ends the read.
-        self._timer = threading.Timer(timeout_seconds, self._expire)
-        self._timer.daemon = True
+        self._deadline = deadline
+        self._timer: threading.Timer | None = None
 
     def __enter__(self) -> "_GitReader":
         git = shutil.which("git")
@@ -208,6 +207,10 @@ class _GitReader:
                 git, "ls-tree", "-r", "-z", "--long", "--full-tree", self._repository.commit_sha
             )
             self._contents = self._start(git, "cat-file", "--batch")
+            # A read from a pipe has no timeout of its own. Stopping Git ends the read. Other steps
+            # can use the deadline before this one starts, so ask only now how much time is left.
+            self._timer = threading.Timer(self._deadline.remaining(), self._expire)
+            self._timer.daemon = True
             self._timer.start()
         except BaseException:
             self._stop()
@@ -215,8 +218,8 @@ class _GitReader:
         return self
 
     def __exit__(self, *_: object) -> None:
-        self._timer.cancel()
-        if self._timer.is_alive():
+        if self._timer is not None:
+            self._timer.cancel()
             self._timer.join()
         self._stop()
 
@@ -273,7 +276,7 @@ class _GitReader:
         return process
 
     def _check_time(self) -> None:
-        if self._expired.is_set():
+        if self._expired.is_set() or self._deadline.remaining() == 0:
             raise RepositoryReadTimeoutError
 
     def _expire(self) -> None:

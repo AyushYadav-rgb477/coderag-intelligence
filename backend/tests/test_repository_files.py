@@ -99,7 +99,7 @@ def read(
     return _read_files(
         repository,
         excluded_files=SENSITIVE_FILES,
-        timeout_seconds=timeout_seconds,
+        deadline=Deadline(timeout_seconds),
         max_file_bytes=max_file_bytes,
         max_files=5000,
         max_source_bytes=50 * MB,
