@@ -27,7 +27,7 @@ Replace outdated content here instead of appending a history.
 ## Modified files
 
 `backend/app/indexing/` is new. In `backend/tests/`, `fake_qdrant.py`, `test_qdrant_connection.py`,
-`test_vector_collection.py` and `test_build_vectors.py` are new, and `conftest.py` and `test_config.py` changed.
+`test_collection_activation.py`, `test_vector_collection.py` and `test_build_vectors.py` are new, and `conftest.py` and `test_config.py` changed.
 `compose.yaml`, the CI workflow, `.env.example`, `config.py`, the dependencies, ADR 0022 and the documents that
 refer to it.
 
@@ -37,8 +37,10 @@ refer to it.
   Call `prepare_collection` first. Both need a client from `connect`, and every other use of the client belongs
   inside `qdrant_errors`. See [ADR 0022](decisions/0022-vector-collection.md).
 - Never use `upload_points` or `upload_collection` of the Qdrant client. They repeat requests.
-- `CODERAG_QDRANT_TIMEOUT_SECONDS` limits one whole request, and nothing is repeated. After a timeout, a change may
-  have been made.
+- `CODERAG_QDRANT_TIMEOUT_SECONDS` limits one whole request, or all of `prepare_collection` together. No failed
+  request is repeated. After a timeout, a change may have been made.
+- A new collection gives the error 500 until Qdrant activates it. Only `prepare_collection` waits for this, so call
+  it before anything else uses the collection.
 - Never delete or change an incompatible collection automatically. Increase `SCHEMA_VERSION` with every change of
   the payload, the point IDs or the indexes.
 - Put nothing except IDs and hashes into the payload.
@@ -193,7 +195,10 @@ Run the [backend checks](../README.md#backend-checks) and
 ## Known limitations and open questions
 
 - Nothing deletes the vectors of old builds yet, and nothing moves them to a new embedding model or schema version.
-- Nothing limits how many requests to Qdrant run at once. Consider this together with concurrent ingestions.
+- Nothing limits how many requests to Qdrant run at once, and each one opens a connection. About 15,000 within a
+  minute used up the network ports of Windows
+  ([issue 54](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/54)). Solve this before an API can
+  start ingestions or searches concurrently.
 - Killing Qdrant during a write, and the accuracy of its vector index, were not tested.
 - Threads that share one embedding model can wait for its lock longer than their deadline
   ([issue 52](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/52)). Solve this before anything embeds

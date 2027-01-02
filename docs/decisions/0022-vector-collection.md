@@ -52,10 +52,33 @@ for the time of a whole request.
    settings and no points. An index that exists with other settings is an error there too, because creating it
    again would replace it.
 10. Everything else that differs is an `IncompatibleCollectionError`: dimensions, distance, number type,
-    quantization, sparse vectors, metadata with another value or JSON type, or a missing or different index of a ready collection. Nothing is
-    changed, deleted or created again. The owner has to decide what happens with the data.
+    quantization, sparse vectors, metadata with another value or JSON type, or a missing or different index of a
+    ready collection. Nothing is changed, deleted or created again. The owner has to decide what happens with
+    the data.
 11. Several processes can do this at once. Creating the same collection or index twice is harmless, and the
     points are counted before the state is read, so a process that is slower sees `ready`.
+
+### Waiting for a new collection
+
+Qdrant 1.20.4 lists a new collection shortly before it activates its shard. Until then, counting points and
+reading the collection fail with the error 500, which can also have other causes. In a probe, a second client saw
+this in 3 of 120 creations.
+
+- **What is asked:** `GET /collections/{name}/cluster`, `collection_cluster_info` in the client. It also works
+  while the shard is inactive, and on a server without clustering. An unknown collection gives 404, and a missing
+  key 401. This was checked with the pinned server and in its source code. The answer has the state of each shard:
+
+  ```json
+  {"result": {"peer_id": 1, "shard_count": 1,
+              "local_shards": [{"shard_id": 0, "points_count": 0, "state": "Active"}],
+              "remote_shards": [], "shard_transfers": []}, "status": "ok", "time": 0.0003}
+  ```
+- **When:** at the first look, and again after creating the collection or after the conflict 409 because another
+  process created it. Nothing else is asked about the collection before every shard is `Active`.
+- **How long:** only the state `Initializing` is asked for again, 0.05 seconds after each answer. Any other state,
+  a collection without shards, and every error of a request end the waiting at once.
+- **Not a retry:** these requests only read, and a request that failed is never sent again. A collection that stays
+  inactive gives a `VectorStoreTimeoutError`.
 
 ### Time limits and retries
 
@@ -66,11 +89,13 @@ for the time of a whole request.
     for a free one, and its usual size of 10 would be another limit. So nothing here limits how many requests
     run at once, and the callers decide this.
 13. The limit does not include work in Python before and after the request, such as building its JSON. An
-    operation with several requests can take longer. `prepare_collection` sends at most 9, so at most 90
-    seconds.
+    operation with several requests can take longer. **`prepare_collection` is the exception:** all its requests
+    and waits share one limit of `CODERAG_QDRANT_TIMEOUT_SECONDS`, which starts with its first request. It sends
+    at most 10 requests, and while Qdrant activates the collection up to 20 more for each second, so about 210
+    with the default of 10 seconds.
 14. The client stops waiting, but the server may still finish the request. After a timeout, a change may have
     been made or not. Repeating it is safe, because the IDs are the same.
-15. **Nothing is repeated automatically.** Issue 48 decides about retries. HTTPX and HTTPCore have none here,
+15. **No failed request is repeated automatically.** Issue 48 decides about retries. HTTPX and HTTPCore have none here,
     and `upsert` sends one request. `upload_points` and `upload_collection` of the client repeat failed requests
     up to three times and wait without a limit if the server is busy, so a test forbids them.
 16. The version check of the client is off. It runs in a thread outside the transport, uses proxies from the
@@ -112,6 +137,11 @@ each with an empty volume:
 - One build had no vector index (HNSW), because each of the 8 segments was below 10,000 KB. Qdrant then
   compares all vectors, which is exact. With two builds the index existed. Its accuracy is part of M4.
 
+Creating a collection at the same time: 8 callers, 60 new collections for each run, two runs. All 960 calls
+succeeded without an error 500, and the slowest took 0.29 seconds. Three calls had to wait for the activation.
+Each run opens about 4,300 connections, because many more would use up the network ports of Windows
+([issue 54](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/54)).
+
 ## Alternatives
 
 - **One collection for each repository:** separates them even without a filter, but each one needs its own
@@ -119,6 +149,7 @@ each with an empty volume:
 - **The chunk identity as point ID:** a new build would overwrite the active one.
 - **Random point IDs:** repeating a request would store a chunk twice.
 - **The normal timeout of the client:** less code, but no limit for a slow answer.
+- **Repeat a read after an error 500:** hides other errors of the server.
 - **The gRPC interface:** has a limit for the whole request, but needs another published port.
 - **Create an incompatible collection again:** convenient, but would delete vectors that took an hour to
   calculate.
