@@ -1,7 +1,7 @@
 # Architecture
 
-The planned design of CodeRAG Intelligence. Only `ingestion`, `parsers`, `chunking` and
-parts of `database` exist so far, so most of this document describes what will be built. Update it in the same pull request as any change to the design.
+The planned design of CodeRAG Intelligence. Only `ingestion`, `parsers`, `chunking`,
+`embeddings` and parts of `database` exist so far, so most of this document describes what will be built. Update it in the same pull request as any change to the design.
 
 - Reasons and alternatives for each major decision are in [decisions/](decisions/README.md).
 - Requirement IDs refer to [REQUIREMENTS.md](REQUIREMENTS.md).
@@ -182,6 +182,9 @@ flowchart TD
   [ADR 0007](decisions/0007-chunking-and-identity.md). A chunk can have several source spans. They
   are defined in [ADR 0014](decisions/0014-chunk-spans-and-hashes.md), together with all hashes.
   Larger code is split as in [ADR 0015](decisions/0015-token-limit-and-splitting.md).
+- **Embed:** the model runs on the CPU, from files that a separate command downloaded and that are checked
+  before loading. It is loaded for the first text and never uses the network. The ingestion does not
+  call it yet. See [ADR 0019](decisions/0019-loading-the-embedding-model.md).
 - **Publish:** a version becomes searchable only after every index passes its checks.
 
 If any step fails, the job records the error and the new version is not published.
@@ -296,6 +299,7 @@ flowchart LR
 | Data leaks between repositories | Every search requires a repository scope, checked again when results are loaded | SEC-06 |
 | Instructions hidden in code | Code is marked as data, the LLM has no tools, and the application validates its output | SEC-07 |
 | Harmful content in answers or code | The frontend escapes code and does not render raw HTML | SEC-07 |
+| A changed model file, or code inside a model | A fixed list of files with their SHA-256, only `safetensors` weights, no links in the model's folder or above it, and no code from the model's repository | FR-IDX-01 |
 | Slow or failing providers | Timeouts and bounded retries | SEC-08 |
 | Secrets in logs or commits | Environment variables, redaction and ignored `.env` files | SEC-01 |
 
@@ -317,6 +321,7 @@ machine. With Ollama they stay on it.
 | Indexing takes longer than its time limit | The ingestion fails, and the index from before stays |
 | The parser crashes or takes too long | The file is reported as failed, and the next file gets a new parser process |
 | A file has too many symbols, too long names or a too large result | The whole file is reported as failed. Its symbols are never cut off silently |
+| The embedding model is missing or damaged | It is not loaded. The error names the command that downloads or repairs it |
 | Qdrant is unavailable | Questions fail with a clear error and do not silently use BM25 only |
 | LLM provider is unavailable or rate limited | A clear error is returned. Another provider is not used automatically |
 | Evidence is weak | The system abstains and shows what it found |
@@ -327,7 +332,7 @@ These facts are not verified yet. Do not treat them as settled.
 
 | Question | Settled in |
 |---|---|
-| Embedding speed and memory use on the owner's CPU | M3 |
+| Embedding speed for a whole repository on the owner's CPU. ADR 0019 has first values for single texts | Issue 46 |
 | BM25 library. `rank-bm25` had its last release in 2022, and `bm25s` is actively released | M4 |
 | How often the reranker cuts off chunks, and whether it helps with code | M4 |
 | Groq account limits and the exact model | M6 |
