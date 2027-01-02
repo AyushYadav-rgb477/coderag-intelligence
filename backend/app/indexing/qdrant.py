@@ -6,7 +6,6 @@ from contextlib import contextmanager
 
 from qdrant_client import QdrantClient
 from qdrant_client.common.client_exceptions import QdrantException
-from qdrant_client.common.version_check import is_compatible
 from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 
 from app.config import Settings
@@ -19,8 +18,8 @@ HOST = "127.0.0.1"
 class VectorStoreError(Exception):
     """Qdrant did not do what was requested. The message can be shown to users.
 
-    It never contains the API key. Errors of the client are not attached, because they refer to the
-    request with its headers.
+    It never contains the API key, and no text from the server, which could send the key back.
+    Errors of the client are not shown with it, because they refer to the request with its headers.
     """
 
 
@@ -78,9 +77,14 @@ def check_server(client: QdrantClient) -> None:
     with qdrant_errors():
         server = client.info().version
     version = importlib.metadata.version("qdrant-client")
-    if not is_compatible(version, server):
+    major, minor = (int(part) for part in version.split(".")[:2])
+    # The rule of the client. Its own function writes the text from the server to the log.
+    fitting = {f"{major}.{number}" for number in (minor - 1, minor, minor + 1)}
+    if ".".join(server.split(".")[:2]) not in fitting:
+        # Never repeat the version of the server, which could be any text, even the API key.
         raise VectorStoreError(
-            f"Qdrant {server} does not fit the client {version}. Use the version in compose.yaml."
+            f"The version of the Qdrant server does not fit the client {version}. Use the version "
+            "in compose.yaml."
         )
 
 

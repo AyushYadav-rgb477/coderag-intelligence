@@ -4,6 +4,7 @@ The usual timeout of HTTPX starts again with every piece of data. A server that 
 few seconds would never reach it. Here, connecting, sending and receiving share one limit.
 """
 
+import logging
 import socket
 import time
 from collections.abc import Iterable, Iterator
@@ -11,6 +12,11 @@ from typing import Any
 
 import httpcore
 import httpx
+
+# At the level DEBUG, these write the headers of answers and invalid answers to the log. A server
+# knows the API key from the request and could send it back.
+for _name in ("httpcore.connection", "httpcore.http11"):
+    logging.getLogger(_name).setLevel(logging.INFO)
 
 
 def _remaining(end: float) -> float:
