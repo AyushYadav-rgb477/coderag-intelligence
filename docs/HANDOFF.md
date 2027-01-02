@@ -5,10 +5,10 @@ Replace outdated content here instead of appending a history.
 
 ## Current project state
 
-- **Milestone:** M3, embeddings and vector indexing (first issue)
-- **Issue:** [Issue 45, loading the embedding model](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/45)
-- **Branch:** `feat/embedding-model`
-- **Base commit on `main`:** `a5bb1bb6159e239e24aa68061f77351b0fc306e9`
+- **Milestone:** M3, embeddings and vector indexing (second issue)
+- **Issue:** [Issue 46, embeddings in batches](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/46)
+- **Branch:** `feat/embedding-batches`
+- **Base commit on `main`:** `cb2ae3ae4db542543e188c570a200ac4018692d4`
 - **Latest commit and working tree:** run `git log -1` and `git status`
 - **Application code:** backend settings (`backend/app/config.py`), repository URL validation, the
   complete ingestion with its command line (`backend/app/ingestion/`), database tables and
@@ -21,20 +21,24 @@ Replace outdated content here instead of appending a history.
 
 - M0, M1 and M2 are complete, and their milestones are closed. See [PROGRESS.md](PROGRESS.md).
 - Created the M3 issues. The approved order is 45, 46, 47, 48, 49. Issues 35 and 38 are separate.
-- Added the embedding model with its download command, checks and interface, for issue 45.
+- Issue 45, loading the embedding model, is merged.
+- Added `EmbeddingModel.embed_chunks` for many texts, with measurements, for issue 46.
 
 ## Modified files
 
-`backend/app/embeddings/` is new, with `test_embedding_model.py`, `test_model_download.py`,
-`test_real_embedding_model.py` and `fake_embeddings.py` in `backend/tests/`. `tokenizer.py` got
-`input_ids`. Also `pyproject.toml`, `uv.lock`, `.gitignore`, the README, and ADR 0019 with the documents
-that refer to it.
+`model.py` and `sentence_transformer.py` in `backend/app/embeddings/`. In `backend/tests/`,
+`test_embedding_batches.py` is new, and `fake_embeddings.py`, `test_embedding_model.py` and
+`test_real_embedding_model.py` changed. ADR 0020, the proposed ADR 0021 and the documents that refer to them.
 
 ## Implementation decisions
 
 - Use the embedding model only through `EmbeddingModel` in `embeddings/model.py`. Embed chunks with
   `embed_chunk` and questions with `embed_question`, because only questions get an instruction. Both
   reject an input above 512 tokens. Sentence Transformers would cut it off without an error.
+- Embed many chunks with `embed_chunks`. It yields vectors while it reads, so publish nothing before it has
+  ended without an error. Implementations provide `_encode` for a batch, and the interface does all checks.
+  Do not change the batch size of 8 or the window of 64 without new measurements. See
+  [ADR 0020](decisions/0020-embedding-in-batches.md).
 - Create one `SentenceTransformerModel` and share it. It loads the model for the first text. See
   [ADR 0019](decisions/0019-loading-the-embedding-model.md).
 - Import `torch`, `transformers` and `sentence_transformers` only inside functions of
@@ -215,17 +219,21 @@ Run the [backend checks](../README.md#backend-checks) and
 
 ## Decisions requiring owner approval
 
-- Review and merge of the issue 45 pull request.
-- After measurements in issue 46: the batch size, the number of CPU threads, and whether the 600 seconds
-  for indexing are enough with embeddings.
+- Review and merge of the issue 46 pull request.
+- In issue 48: the proposal in [ADR 0021](decisions/0021-publishing-vectors.md), with a separate time limit
+  for embedding. The 600 seconds for indexing are not enough for it.
+- Whether SVG files should be indexed. They were 31% of the tokens of FastAPI.
 - Before any API can start an ingestion: how many may run at once, and what happens to further requests.
 - The interface sketch in the original plan shows an Evaluation page, but the task list does
   not include one. It is not in the roadmap unless the owner adds it.
 
 ## Recommended next task
 
-After issue 45 is merged, show the owner a plan for issue 46, embeddings in batches. Issues 35 and 38 are
+After issue 46 is merged, show the owner a plan for issue 47, the Qdrant collection. Issues 35 and 38 are
 separate and still open.
+
+A small follow-up from the review of issue 45 has no issue yet: `_is_folder` in `embeddings/download.py` should
+check for a link before it calls `is_dir`, which follows links. The result is the same today.
 
 ## Review requirements
 
