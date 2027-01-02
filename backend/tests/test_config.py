@@ -57,6 +57,8 @@ def test_invalid_value_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
         "CODERAG_INDEX_TIMEOUT_SECONDS",
         "CODERAG_PARSE_TIMEOUT_SECONDS",
         "CODERAG_PARSER_MEMORY_MB",
+        "CODERAG_QDRANT_PORT",
+        "CODERAG_QDRANT_TIMEOUT_SECONDS",
     ],
 )
 @pytest.mark.parametrize("value", ["0", "-1", "many"])
@@ -84,6 +86,29 @@ def test_default_time_limits() -> None:
     assert settings.fetch_timeout_seconds == 120
     assert settings.index_timeout_seconds == 600
     assert settings.parse_timeout_seconds == 10
+
+
+def test_default_settings_of_qdrant() -> None:
+    settings = Settings()
+
+    assert settings.qdrant_port == 6333
+    assert settings.qdrant_api_key is None
+    assert settings.qdrant_timeout_seconds == 10
+
+
+@pytest.mark.parametrize("value", [1, 65535])
+def test_port_of_qdrant(monkeypatch: pytest.MonkeyPatch, value: int) -> None:
+    monkeypatch.setenv("CODERAG_QDRANT_PORT", str(value))
+
+    assert Settings().qdrant_port == value
+
+
+@pytest.mark.parametrize("value", ["-1", "0", "65536", "99999", "6333.5"])
+def test_port_of_qdrant_that_does_not_exist(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    monkeypatch.setenv("CODERAG_QDRANT_PORT", value)
+
+    with pytest.raises(ValidationError, match="qdrant_port"):
+        Settings()
 
 
 def test_memory_of_the_parser(monkeypatch: pytest.MonkeyPatch) -> None:

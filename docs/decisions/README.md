@@ -26,6 +26,7 @@ consequences.
 | [0019](0019-loading-the-embedding-model.md) | Loading the embedding model |
 | [0020](0020-embedding-in-batches.md) | Embedding in batches |
 | [0021](0021-publishing-vectors.md) | Publishing vectors with the index. Only proposed |
+| [0022](0022-vector-collection.md) | The Qdrant server and the vector collection |
 
 ## Process
 

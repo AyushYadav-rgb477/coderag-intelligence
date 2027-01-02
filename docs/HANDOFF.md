@@ -5,33 +5,48 @@ Replace outdated content here instead of appending a history.
 
 ## Current project state
 
-- **Milestone:** M3, embeddings and vector indexing (second issue)
-- **Issue:** [Issue 46, embeddings in batches](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/46)
-- **Branch:** `feat/embedding-batches`
-- **Base commit on `main`:** `cb2ae3ae4db542543e188c570a200ac4018692d4`
+- **Milestone:** M3, embeddings and vector indexing (third issue)
+- **Issue:** [Issue 47, the Qdrant collection](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/47)
+- **Branch:** `feat/qdrant-collection`
+- **Base commit on `main`:** `de475abc6fba8b47c27a94c53afcf740c92bc317`
 - **Latest commit and working tree:** run `git log -1` and `git status`
 - **Application code:** backend settings (`backend/app/config.py`), repository URL validation, the
   complete ingestion with its command line (`backend/app/ingestion/`), database tables and
   migrations (`backend/app/database/`), the isolated Python parser with symbol extraction
   (`backend/app/parsers/`), chunking (`backend/app/chunking/`), the embedding model
-  (`backend/app/embeddings/`), which nothing uses yet, and a frontend starting page
+  (`backend/app/embeddings/`) and the vector store (`backend/app/indexing/`), which nothing uses yet, and a frontend starting page
   (`frontend/src/App.tsx`)
 
 ## Completed work
 
 - M0, M1 and M2 are complete, and their milestones are closed. See [PROGRESS.md](PROGRESS.md).
 - Created the M3 issues. The approved order is 45, 46, 47, 48, 49. Issues 35 and 38 are separate.
-- Issue 45, loading the embedding model, is merged.
-- Added `EmbeddingModel.embed_chunks` for many texts, with measurements, for issue 46.
+- Issues 45 and 46, loading the embedding model and embedding in batches, are merged.
+- Added the Qdrant servers, the collection and `BuildVectors`, with measurements, for issue 47.
 
 ## Modified files
 
-`model.py` and `sentence_transformer.py` in `backend/app/embeddings/`. In `backend/tests/`,
-`test_embedding_batches.py` is new, and `fake_embeddings.py`, `test_embedding_model.py` and
-`test_real_embedding_model.py` changed. ADR 0020, the proposed ADR 0021 and the documents that refer to them.
+`backend/app/indexing/` is new. In `backend/tests/`, `fake_qdrant.py`, `test_qdrant_connection.py`,
+`test_collection_activation.py`, `test_vector_collection.py` and `test_build_vectors.py` are new, and `conftest.py` and `test_config.py` changed.
+`compose.yaml`, the CI workflow, `.env.example`, `config.py`, the dependencies, ADR 0022 and the documents that
+refer to it.
 
 ## Implementation decisions
 
+- Read and write vectors only through `BuildVectors`, which adds the repository and the build to every request.
+  Call `prepare_collection` first. Both need a client from `connect`, and every other use of the client belongs
+  inside `qdrant_errors`. See [ADR 0022](decisions/0022-vector-collection.md).
+- Never use `upload_points` or `upload_collection` of the Qdrant client. They repeat requests.
+- `CODERAG_QDRANT_TIMEOUT_SECONDS` limits one whole request, or all of `prepare_collection` together. No failed
+  request is repeated. After a timeout, a change may have been made.
+- A new collection gives the error 500 until Qdrant activates it. Only `prepare_collection` waits for this, so call
+  it before anything else uses the collection.
+- Never delete or change an incompatible collection automatically. Increase `SCHEMA_VERSION` with every change of
+  the payload, the point IDs or the indexes.
+- Put nothing except IDs and hashes into the payload.
+- Never put text from the Qdrant server into an error or a log, because it can contain the API key.
+- Everything except vectors must work without `CODERAG_QDRANT_API_KEY`, also `docker compose up`.
+- Upgrade the Qdrant server and client together, and check `TimedTransport` with new versions of HTTPX and HTTPCore.
 - Use the embedding model only through `EmbeddingModel` in `embeddings/model.py`. Embed chunks with
   `embed_chunk` and questions with `embed_question`, because only questions get an instruction. Both
   reject an input above 512 tokens. Sentence Transformers would cut it off without an error.
@@ -114,8 +129,8 @@ Replace outdated content here instead of appending a history.
   uses hexadecimal text for hashes, and the database stores 32 bytes.
 - The URL constraint in the database has the same rules as `parse_repository_url`, and a test compares
   them. Change both together. Names with only dots are not valid.
-- The development database uses port 5433 and the test server 5434, because other projects on the
-  owner's machine use 5432.
+- The development database uses port 5433 and its test server 5434, because other projects on the owner's
+  machine use 5432. Qdrant uses 6333 and 6343.
 - The image version in `compose.yaml` is pinned with its digest. CI starts the same test service.
 - `read_files` yields one included or skipped file at a time, in the byte order of its path. A tiny
   hostile repository can list billions of paths, so the whole list is never kept in memory. If a
@@ -179,6 +194,15 @@ Run the [backend checks](../README.md#backend-checks) and
 
 ## Known limitations and open questions
 
+- Nothing deletes the vectors of old builds yet, and nothing moves them to a new embedding model or schema version.
+- Nothing limits how many requests to Qdrant run at once, and each one opens a connection. About 15,000 within a
+  minute used up the network ports of Windows
+  ([issue 54](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/54)). Solve this before an API can
+  start ingestions or searches concurrently.
+- Killing Qdrant during a write, and the accuracy of its vector index, were not tested.
+- Threads that share one embedding model can wait for its lock longer than their deadline
+  ([issue 52](https://github.com/AyushYadav-rgb477/coderag-intelligence/issues/52)). Solve this before anything embeds
+  concurrently.
 - Nothing limits how many ingestions of different repositories run at once. In the worst measured case, one
   needs about 790 MB. Ordinary repositories needed below 200 MiB. ADR 0017 and ADR 0018 have the parts.
 - The time limit for indexing cannot interrupt a running step. ADR 0018 lists how long each can take.
@@ -219,9 +243,10 @@ Run the [backend checks](../README.md#backend-checks) and
 
 ## Decisions requiring owner approval
 
-- Review and merge of the issue 46 pull request.
+- Review and merge of the issue 47 pull request.
 - In issue 48: the proposal in [ADR 0021](decisions/0021-publishing-vectors.md), with a separate time limit
-  for embedding. The 600 seconds for indexing are not enough for it.
+  for embedding. The 600 seconds for indexing are not enough for it. Also whether writing vectors is repeated
+  after an error.
 - Whether SVG files should be indexed. They were 31% of the tokens of FastAPI.
 - Before any API can start an ingestion: how many may run at once, and what happens to further requests.
 - The interface sketch in the original plan shows an Evaluation page, but the task list does
@@ -229,8 +254,8 @@ Run the [backend checks](../README.md#backend-checks) and
 
 ## Recommended next task
 
-After issue 46 is merged, show the owner a plan for issue 47, the Qdrant collection. Issues 35 and 38 are
-separate and still open.
+After issue 47 is merged, show the owner a plan for issue 48, storing vectors during the ingestion. Issues 35, 38
+and 52 are separate and still open.
 
 A small follow-up from the review of issue 45 has no issue yet: `_is_folder` in `embeddings/download.py` should
 check for a link before it calls `is_dir`, which follows links. The result is the same today.

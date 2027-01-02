@@ -1,7 +1,7 @@
-"""Shared fixtures for tests that need PostgreSQL.
+"""Shared fixtures for tests that need PostgreSQL or Qdrant.
 
-Tests never use the application's database settings. They read ``CODERAG_TEST_DATABASE_URL`` and
-create their own databases with random names on that server.
+Tests never use the application's settings for them. They read ``CODERAG_TEST_DATABASE_URL`` and
+``CODERAG_TEST_QDRANT_PORT``, and create their own databases and collections with random names.
 """
 
 import os
@@ -17,31 +17,43 @@ from git_helpers import commit_file, git
 from ingestion_helpers import URL
 from local_ingestion import fetch_from
 from pydantic import SecretStr
+from qdrant_client import QdrantClient
 from sqlalchemy import Engine, create_engine, text
 
 from app.config import Settings
 from app.database.engine import create_database_engine
+from app.indexing.qdrant import connect
 from app.ingestion import pipeline
 from app.ingestion.pipeline import IngestionResult, ingest_repository
 from app.ingestion.repository_storage import RepositoryStorage
 from app.ingestion.repository_url import parse_repository_url
 
 TEST_URL_VARIABLE = "CODERAG_TEST_DATABASE_URL"
+TEST_QDRANT_VARIABLE = "CODERAG_TEST_QDRANT_PORT"
+
+# The key of the test server in compose.yaml. The development server has another one and rejects it.
+TEST_QDRANT_KEY = SecretStr("test")
 
 
-@pytest.fixture(scope="session")
-def server_url() -> str:
-    """The URL of the test server.
+def server_variable(name: str) -> str:
+    """Return the address of a test server.
 
     Tests are skipped only when the variable is missing outside CI. A server that is configured but
     cannot be used makes them fail.
     """
-    url = os.environ.get(TEST_URL_VARIABLE)
-    if not url:
-        message = f"{TEST_URL_VARIABLE} is not set. See the README."
+    value = os.environ.get(name)
+    if not value:
+        message = f"{name} is not set. See the README."
         if os.environ.get("CI"):
             pytest.fail(message)
         pytest.skip(message)
+    return value
+
+
+@pytest.fixture(scope="session")
+def server_url() -> str:
+    """The URL of the test database server."""
+    url = server_variable(TEST_URL_VARIABLE)
     parse_server_url(url)  # Reject an unsafe address before the first connection.
     return url
 
@@ -129,3 +141,24 @@ def ingest(engine: Engine, settings: Settings, source: Path) -> Callable[..., In
         return ingest_repository(URL, reference, settings.model_copy(update=changes), engine)
 
     return run
+
+
+@pytest.fixture(scope="session")
+def qdrant_settings() -> Settings:
+    port = int(server_variable(TEST_QDRANT_VARIABLE))
+    return Settings(qdrant_port=port, qdrant_api_key=TEST_QDRANT_KEY)
+
+
+@pytest.fixture
+def qdrant(qdrant_settings: Settings) -> Iterator[QdrantClient]:
+    client = connect(qdrant_settings)
+    yield client
+    client.close()
+
+
+@pytest.fixture
+def collection(qdrant: QdrantClient) -> Iterator[str]:
+    """A name for a collection that does not exist yet. It is deleted at the end."""
+    name = f"coderag_test_{secrets.token_hex(8)}"
+    yield name
+    qdrant.delete_collection(name)

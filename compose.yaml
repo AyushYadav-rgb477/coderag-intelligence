@@ -36,5 +36,61 @@ services:
       - /var/lib/postgresql
     healthcheck: *healthcheck
 
+  # Starts only when it is named or its profile is used, so PostgreSQL works without the API key.
+  qdrant:
+    image: &qdrant qdrant/qdrant:v1.20.4-unprivileged@sha256:da8c67842e3d12bf4c553f43187e5777a23eaa73a40ed9014a14f6d7198a048c
+    profiles: [qdrant]
+    environment:
+      <<: &qdrant-settings
+        # Otherwise any website that is open in a browser could send requests to the server.
+        QDRANT__SERVICE__ENABLE_CORS: "false"
+        QDRANT__TELEMETRY_DISABLED: "true"
+      # ":?" would stop every command of Compose, also for PostgreSQL. The command below checks it.
+      QDRANT__SERVICE__API_KEY: ${CODERAG_QDRANT_API_KEY:-}
+    # Without a key, Qdrant would accept requests from everyone who can reach it.
+    command:
+      - bash
+      - -c
+      - |
+        if [ -z "$$QDRANT__SERVICE__API_KEY" ]; then
+          echo "Set CODERAG_QDRANT_API_KEY in the .env file." >&2
+          exit 1
+        fi
+        exec ./entrypoint.sh
+    ports:
+      # Only this computer can connect.
+      - "127.0.0.1:${CODERAG_QDRANT_PORT:-6333}:6333"
+    volumes:
+      # A volume and not a Windows folder, on which Qdrant can lose data.
+      - qdrant-data:/qdrant/storage
+    healthcheck: &qdrant-healthcheck
+      # The image has no curl. This address needs no API key.
+      test:
+        - CMD
+        - bash
+        - -c
+        - |
+          exec 3<>/dev/tcp/127.0.0.1/6333
+          printf 'GET /readyz HTTP/1.0\r\n\r\n' >&3
+          head -n 1 <&3 | grep -q ' 200 '
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  # Like postgres-test: another server with another key, which keeps its data in memory.
+  qdrant-test:
+    image: *qdrant
+    profiles: [test]
+    environment:
+      <<: *qdrant-settings
+      # Not a secret: the server holds only test data and accepts only local connections.
+      QDRANT__SERVICE__API_KEY: test
+    ports:
+      - "127.0.0.1:6343:6333"
+    tmpfs:
+      - /qdrant/storage:uid=1000,gid=1000,mode=0700
+    healthcheck: *qdrant-healthcheck
+
 volumes:
   postgres-data:
+  qdrant-data:
