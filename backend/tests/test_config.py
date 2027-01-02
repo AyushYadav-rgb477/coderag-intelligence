@@ -96,6 +96,21 @@ def test_default_settings_of_qdrant() -> None:
     assert settings.qdrant_timeout_seconds == 10
 
 
+@pytest.mark.parametrize("value", [1, 65535])
+def test_port_of_qdrant(monkeypatch: pytest.MonkeyPatch, value: int) -> None:
+    monkeypatch.setenv("CODERAG_QDRANT_PORT", str(value))
+
+    assert Settings().qdrant_port == value
+
+
+@pytest.mark.parametrize("value", ["-1", "0", "65536", "99999", "6333.5"])
+def test_port_of_qdrant_that_does_not_exist(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    monkeypatch.setenv("CODERAG_QDRANT_PORT", value)
+
+    with pytest.raises(ValidationError, match="qdrant_port"):
+        Settings()
+
+
 def test_memory_of_the_parser(monkeypatch: pytest.MonkeyPatch) -> None:
     assert Settings().parser_memory_mb == 512
     for value in (1, MAX_MEMORY_MB):

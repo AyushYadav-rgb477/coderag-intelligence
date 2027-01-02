@@ -62,6 +62,11 @@ WRONG: list[tuple[dict[str, Any], str]] = [
     ),
     ({"metadata": {**METADATA, "application": "other"}}, "application"),
     ({"metadata": {**METADATA, "schema_version": 2}}, "schema_version"),
+    # Python calls the first two equal to 1.
+    ({"metadata": {**METADATA, "schema_version": True}}, "schema_version"),
+    ({"metadata": {**METADATA, "schema_version": 1.0}}, "schema_version"),
+    ({"metadata": {**METADATA, "schema_version": "1"}}, "schema_version"),
+    ({"metadata": {**METADATA, "schema_version": [1]}}, "schema_version"),
     ({"metadata": {**METADATA, "embedding_model": "other"}}, "embedding_model"),
     ({"metadata": {**METADATA, "embedding_revision": "2"}}, "embedding_revision"),
     ({"indexes": {**INDEXES, "repository": KEYWORD}}, "index of repository"),
@@ -86,7 +91,13 @@ def create(client: QdrantClient, name: str, indexes: Any = None, **changes: Any)
 def snapshot(client: QdrantClient, name: str) -> tuple[object, ...]:
     """Everything that must not change when a collection is rejected."""
     info = client.get_collection(name)
-    return info.config, info.payload_schema, info.created_at, client.scroll(name, with_vectors=True)
+    # As JSON, because Python calls 1, 1.0 and True equal.
+    return (
+        info.config.model_dump_json(),
+        info.payload_schema,
+        info.created_at,
+        client.scroll(name, with_vectors=True),
+    )
 
 
 def assert_ready(client: QdrantClient, name: str) -> None:

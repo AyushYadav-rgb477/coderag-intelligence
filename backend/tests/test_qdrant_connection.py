@@ -3,8 +3,10 @@
 import json
 import logging
 import socket
+import threading
 import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from database_helpers import BACKEND
@@ -98,6 +100,28 @@ def test_slow_answer_stops_after_the_limit(behave: Behavior) -> None:
 
         assert 0.9 < time.monotonic() - start < 3
         assert len(server.requests) == 1
+
+
+def test_many_requests_at_once_have_the_same_limit() -> None:
+    """None of them may wait for a free connection first. Pools often have 10 connections."""
+    count = 21
+    start = threading.Barrier(count)
+
+    def request(_: int) -> float:
+        start.wait()
+        begin = time.monotonic()
+        with pytest.raises(VectorStoreTimeoutError):
+            check_server(client)
+        return time.monotonic() - begin
+
+    with fake_qdrant(wait_for_client) as server, ThreadPoolExecutor(count) as threads:
+        client = connect(settings_for(server.port))
+        durations = list(threads.map(request, range(count)))
+        client.close()
+
+        assert min(durations) > 0.9
+        assert max(durations) < 1.9
+        assert len(server.requests) == count
 
 
 def test_sending_stops_after_the_limit() -> None:
@@ -209,6 +233,43 @@ def test_key_is_sent_but_never_shown(behave: Behavior, caplog: pytest.LogCapture
         assert f"api-key: {KEY}".encode() in server.requests[0]
     assert caplog.records  # HTTPX logs its requests, so an empty log would prove nothing.
     assert KEY not in caplog.text + shown
+
+
+@pytest.mark.parametrize(
+    "behave",
+    [
+        pytest.param(answer("200 OK", server_info(KEY)), id="version"),
+        pytest.param(answer("200 OK", server_info(f"1.20.{KEY}")), id="part of the version"),
+        pytest.param(answer("200 OK", server_info(f"9.{KEY}.0")), id="other part of the version"),
+        pytest.param(answer("200 OK", json.dumps({"version": {KEY: KEY}}).encode()), id="type"),
+        pytest.param(answer("200 OK", KEY.encode()), id="not JSON"),
+        pytest.param(answer("500 Error", KEY.encode()), id="body of an error"),
+        pytest.param(answer(f"500 {KEY}"), id="reason"),
+        pytest.param(answer("500 Error", headers=f"X-Other: {KEY}\r\n"), id="header"),
+        pytest.param(answer("429 Busy", headers=f"Retry-After: {KEY}\r\n"), id="waiting time"),
+        pytest.param(
+            lambda connection: connection.sendall(f"{KEY}\r\n\r\n".encode()), id="no HTTP"
+        ),
+    ],
+)
+def test_server_cannot_make_the_application_show_the_key(
+    behave: Behavior, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A server gets the key with every request, so it can send it back in any part of an answer."""
+    caplog.set_level(logging.DEBUG)
+    shown = ""
+    with fake_qdrant(behave) as server:
+        client = connect(settings_for(server.port))
+        try:
+            check_server(client)
+        except VectorStoreError as error:
+            shown = f"{error} {error!r} {''.join(traceback.format_exception(error))}"
+            logging.getLogger("application").exception("Failed")
+        client.close()
+
+        assert f"api-key: {KEY}".encode() in server.requests[0]
+    assert KEY not in shown
+    assert KEY not in caplog.text
 
 
 @pytest.mark.parametrize("name", ["HTTP_PROXY", "http_proxy", "ALL_PROXY"])
