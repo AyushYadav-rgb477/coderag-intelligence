@@ -57,6 +57,10 @@ class EmbeddingTokenizer:
         """Return the tokens of a complete embedding input, with the special tokens."""
         return len(self._tokenizer.encode(text, add_special_tokens=True))
 
+    def input_ids(self, text: str) -> list[int]:
+        """Return the token IDs of a complete embedding input, with the special tokens."""
+        return self._tokenizer.encode(text, add_special_tokens=True).ids
+
     def count_each(self, texts: Sequence[str]) -> list[int]:
         """Return the tokens of each text, without special tokens."""
         short = [text for text in texts if len(text) <= WINDOW_CHARACTERS]
