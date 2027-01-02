@@ -88,7 +88,8 @@ Only the commit that was indexed last has symbols and chunks. Indexing it again,
 commit, replaces them. Older commits keep only their file metadata.
 
 A file that cannot be parsed does not stop the ingestion. It is stored as plain text chunks without
-symbols, and a line that starts with `Warning` tells how many files this affects and why.
+symbols, and a line that starts with `Warning` tells how many files this affects and why. Files with syntax
+errors, and very large files whose code is split at lines, get such a line too.
 
 Indexing stops after `CODERAG_INDEX_TIMEOUT_SECONDS`, 600 by default. Nothing is stored then, and the index
 from before stays. Repositories with many large documents take longest.

@@ -56,6 +56,7 @@ class StoredFile(NamedTuple):
     """Everything about a file in the index, built again from its rows."""
 
     report: ParseReport | None  # Without the places of statements, which are not stored.
+    has_statement_starts: bool | None
     chunks: tuple[Chunk, ...]
 
 
@@ -103,6 +104,7 @@ def read_index(engine: Engine, repository: RepositoryURL) -> StoredIndex | None:
                 IndexedFile.file_id,
                 IndexedFile.parse_outcome,
                 IndexedFile.diagnostic_count,
+                IndexedFile.has_statement_starts,
             )
             .join(File, File.id == IndexedFile.file_id)
             .where(IndexedFile.commit_id == commit_id)
@@ -116,9 +118,10 @@ def read_index(engine: Engine, repository: RepositoryURL) -> StoredIndex | None:
                     None
                     if outcome is None or count is None
                     else _report(connection, file_id, outcome, count),
+                    has_starts,
                     _chunks(connection, file_id, FileVersion(repository, path, commit_sha)),
                 )
-                for path, file_id, outcome, count in files
+                for path, file_id, outcome, count, has_starts in files
             },
         )
 

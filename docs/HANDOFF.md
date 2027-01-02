@@ -48,7 +48,7 @@ with the documents that refer to it.
   value with the chunker version. 384 is experimental, and M4 evaluates it with the tokenizer of the reranker. See
   [ADR 0015](decisions/0015-token-limit-and-splitting.md).
 - `ParseReport.statement_starts` is `None` if the places are not known. The file is then split at
-  lines. An empty tuple means that there are none.
+  lines, and `indexed_files.has_statement_starts` is false. An empty tuple means that there are none.
 - Never use `Chunk.header` as the path or name. It can be shorter than both.
 - Do not upgrade `tokenizers` to 1.0 before `transformers` allows it.
 - Functions and classes inside a function have no chunk. `Chunk.definitions` maps them to the chunk

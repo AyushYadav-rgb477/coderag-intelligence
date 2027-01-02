@@ -133,6 +133,7 @@ erDiagram
         bigint commit_id FK
         text parse_outcome "empty without a parser"
         bigint diagnostic_count
+        boolean has_statement_starts "false if split at lines"
     }
     chunks {
         bigint file_id PK

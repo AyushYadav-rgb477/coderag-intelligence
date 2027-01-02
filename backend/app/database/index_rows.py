@@ -31,6 +31,7 @@ def index_rows(commit_id: int, processed: ProcessedFile) -> Iterator[TableRow]:
             "commit_id": commit_id,
             "parse_outcome": None if report is None else report.outcome.value,
             "diagnostic_count": None if report is None else report.diagnostic_count,
+            "has_statement_starts": None if report is None else report.statement_starts is not None,
         },
     )
     if report is not None:

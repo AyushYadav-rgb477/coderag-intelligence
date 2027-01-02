@@ -41,7 +41,8 @@ class FileSummary:
     """Counts of what was stored for one commit.
 
     ``outcomes`` counts the files that a parser supports. ``fallbacks`` counts those of them that
-    could not be parsed and have only plain text chunks, by the reason.
+    could not be parsed and have only plain text chunks, by the reason. ``line_splitting`` counts
+    the other parsed files whose statement places are missing. Their large code is split at lines.
     """
 
     included: int = 0
@@ -49,6 +50,7 @@ class FileSummary:
     skipped: Counter[SkipReason] = field(default_factory=Counter)
     outcomes: Counter[ParseOutcome] = field(default_factory=Counter)
     fallbacks: Counter[DiagnosticCode] = field(default_factory=Counter)
+    line_splitting: int = 0
     diagnostics: int = 0
     definitions: int = 0
     imports: int = 0
@@ -67,6 +69,8 @@ class FileSummary:
         self.outcomes[report.outcome] += 1
         if report.outcome is ParseOutcome.FAILED:
             self.fallbacks[report.diagnostics[0].code] += 1
+        elif report.statement_starts is None:
+            self.line_splitting += 1
         self.diagnostics += report.diagnostic_count
         self.definitions += len(report.definitions)
         self.imports += len(report.imports)

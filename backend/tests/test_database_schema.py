@@ -416,7 +416,11 @@ def file_id(connection: Connection, commit_id: int) -> int:
     connection.execute(insert(RepositoryIndex).values(index))
     connection.execute(
         insert(IndexedFile).values(
-            file_id=file_id, commit_id=commit_id, parse_outcome="partial", diagnostic_count=1
+            file_id=file_id,
+            commit_id=commit_id,
+            parse_outcome="partial",
+            diagnostic_count=1,
+            has_statement_starts=True,
         )
     )
     for table, values in ROWS.items():
@@ -507,6 +511,7 @@ def test_outcome_must_match_its_diagnostics(
         "commit_id": commit_id,
         "parse_outcome": outcome,
         "diagnostic_count": problems,
+        "has_statement_starts": None if outcome is None else outcome != "failed",
     }
 
     if accepted:
@@ -514,6 +519,40 @@ def test_outcome_must_match_its_diagnostics(
     else:
         constraint = "ck_indexed_files_outcome_matches_diagnostics"
         assert_rejected(connection, IndexedFile, values, constraint)
+
+
+@pytest.mark.parametrize(
+    ("outcome", "has_starts", "accepted"),
+    [
+        (None, None, True),
+        ("complete", True, True),
+        ("complete", False, True),
+        ("failed", False, True),
+        (None, False, False),
+        ("complete", None, False),
+        ("failed", True, False),
+        ("failed", None, False),
+    ],
+)
+def test_statement_starts_must_match_the_outcome(
+    outcome: str | None,
+    has_starts: bool | None,
+    accepted: bool,
+    connection: Connection,
+    file_id: int,
+) -> None:
+    values = {
+        "parse_outcome": outcome,
+        "diagnostic_count": {None: None, "complete": 0, "failed": 1}[outcome],
+        "has_statement_starts": has_starts,
+    }
+    if accepted:
+        connection.execute(update(IndexedFile).values(values))
+        return
+    with pytest.raises(IntegrityError) as error, connection.begin_nested():
+        connection.execute(update(IndexedFile).values(values))
+    constraint = "ck_indexed_files_outcome_matches_statement_starts"
+    assert diagnostics(error.value).constraint_name == constraint
 
 
 @pytest.mark.parametrize(

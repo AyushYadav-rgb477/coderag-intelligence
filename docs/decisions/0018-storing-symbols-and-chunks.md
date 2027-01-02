@@ -36,6 +36,9 @@ does the same, so changed settings leave nothing outdated. The rows of files kee
 ### Tables
 
 - `indexed_files` has the outcome of parsing. It is empty if no parser supports the language.
+  `has_statement_starts` tells whether the parser gave the places where statements start. If not, large
+  code was split at lines ([ADR 0015](0015-token-limit-and-splitting.md)). The chunks alone do not show
+  this, because a statement can also be larger than a chunk. The places themselves are not stored.
 - `diagnostics`, `definitions`, `imports`, `module_names` and `chunks` have the file and a position in
   source order as their key. `definition_decorators`, `chunk_spans` and `chunk_definitions` belong to
   one definition or chunk.
@@ -56,7 +59,8 @@ PostgreSQL chose the wrong one to check foreign keys while it had no statistics.
 `CODERAG_INDEX_TIMEOUT_SECONDS`, 600 by default, covers everything after the fetch: reading, parsing,
 chunking, storing and deleting old rows. It is checked before parsing and before chunking each file,
 before each batch, before rows are deleted, and before the folders change and before the commit. The
-limit for fetching stays at 120 seconds.
+limit for fetching stays at 120 seconds. Every step asks for the time that is left when it starts, so Git
+never gets time that another step has used.
 
 A check cannot interrupt a step that is running. These can exceed the limit:
 
@@ -74,6 +78,7 @@ A check cannot interrupt a step that is running. These can exceed the limit:
 |---|---|
 | A file fails: time, crash, memory, wrong answer, or a limit for symbols | Its reason is stored, and it gets text chunks. The ingestion continues |
 | A file has syntax errors | Its usable symbols are stored with the diagnostics |
+| The places of statements are missing, because a file has too many statements or symbols | Its symbols are stored, its large code is split at lines, and the file is marked |
 | The parser process cannot start or stop, or its memory limit cannot be set | Nothing is stored |
 | The chunker or the database fails, or time runs out | Nothing is stored |
 

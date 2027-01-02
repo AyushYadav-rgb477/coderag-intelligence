@@ -40,6 +40,7 @@ from app.chunking.chunks import (
     embedding_text,
 )
 from app.chunking.limits import DEFAULT_TARGET_TOKENS
+from app.chunking.splitter import SplitPlace
 from app.config import Settings
 from app.database.batches import BATCH_ROWS, BatchWriter
 from app.database.ingestion import store_files
@@ -56,6 +57,7 @@ from app.ingestion.repository_url import parse_repository_url
 from app.parsers.parser_process import ParserProcess, ParserProcessError
 from app.parsers.report import (
     FILE_LEVEL_CODES,
+    MAX_STATEMENT_STARTS,
     DiagnosticCode,
     ParseOutcome,
     ParseReport,
@@ -129,9 +131,11 @@ def expected(
         report = parse(source) if path.endswith(".py") else None
         version = FileVersion(REPOSITORY, path, commit_sha)
         found = chunker(target).chunk_file(version, source, report)
+        has_starts = None
         if report is not None:
+            has_starts = report.statement_starts is not None
             report = report.model_copy(update={"statement_starts": None})
-        result[path] = StoredFile(report, found)
+        result[path] = StoredFile(report, has_starts, found)
     return StoredIndex(commit_sha, CHUNKER_VERSION, target, result)
 
 
@@ -364,7 +368,7 @@ def test_file_that_cannot_be_parsed_is_stored_as_text(
     assert index is not None
     version = FileVersion(REPOSITORY, "a.py", sha)
     fallback = chunker(DEFAULT_TARGET_TOKENS).chunk_file(version, MODULE, report)
-    assert index.files["a.py"] == StoredFile(report, fallback)
+    assert index.files["a.py"] == StoredFile(report, False, fallback)
     assert {chunk.kind for chunk in fallback} == {ChunkKind.TEXT}
     # Nothing else can be confused with it: another language has no outcome at all.
     assert index.files["b.md"].report is None
@@ -387,6 +391,37 @@ def test_missing_places_of_statements_are_stored(
         stored.append(contents(engine)["indexed_files"])
 
     assert stored[0] != stored[1]
+
+
+def test_file_with_too_many_statements_is_marked_and_split_at_lines(
+    ingest: Ingest, engine: Engine, source: Path
+) -> None:
+    files = {
+        "many.py": b"f()\n" * (MAX_STATEMENT_STARTS + 2),
+        "few.py": b"f()\n" * 2000,
+        "one.py": b"f()\n",
+        "a.md": b"text\n",
+    }
+    sha = commit_files(source, files)
+
+    result = ingest()
+
+    index = read_index(engine, REPOSITORY)
+    assert index == expected(sha, files)
+    assert {path: file.has_statement_starts for path, file in index.files.items()} == {
+        "many.py": False,
+        "few.py": True,
+        "one.py": True,
+        "a.md": None,
+    }
+    places = {
+        path: {chunk.split_place for chunk in index.files[path].chunks[1:]}
+        for path in ("many.py", "few.py")
+    }
+    assert places == {"many.py": {SplitPlace.LINE}, "few.py": {SplitPlace.STATEMENT}}
+    # The file is complete, so only this number tells that its chunks are of lower quality.
+    assert result.files.outcomes == {ParseOutcome.COMPLETE: 3}
+    assert result.files.line_splitting == 1
 
 
 def start_error(monkeypatch: pytest.MonkeyPatch, _: Engine) -> type[Exception]:
@@ -739,16 +774,18 @@ def test_command_reports_degraded_files(
         "good.py": b"import os\nx = 1\ndef f(): pass\n",
         "broken.py": b"def bad(:\n    pass\n",
         "large.py": b"x = 1\n" * 10_001,
+        "many.py": b"f()\n" * (MAX_STATEMENT_STARTS + 2),
     }
     commit_files(source, files)
 
     assert main([URL]) == 0
 
     output = capsys.readouterr().out
-    assert "Parsed:     3 files (1 complete, 1 partial, 1 failed)\n" in output
+    assert "Parsed:     4 files (2 complete, 1 partial, 1 failed)\n" in output
     assert "Symbols:    " in output
     assert " 1 imports, 1 module-level names\n" in output
     assert "Warning: 1 files have syntax errors" in output
+    assert "Warning: 1 files have too many statements or symbols" in output
     assert "Warning: 1 files could not be parsed" in output
     assert "(too_many_symbols: 1)" in output
     with engine.connect() as connection:

@@ -201,6 +201,11 @@ class IndexedFile(Base):
             """,
             name="outcome_matches_diagnostics",
         ),
+        CheckConstraint(
+            "(parse_outcome IS NULL) = (has_statement_starts IS NULL)"
+            " AND (parse_outcome <> 'failed' OR NOT has_statement_starts)",
+            name="outcome_matches_statement_starts",
+        ),
     )
 
     file_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
@@ -208,6 +213,9 @@ class IndexedFile(Base):
     parse_outcome: Mapped[str | None] = mapped_column(Text)
     # All problems. Only the first ones have a row in "diagnostics".
     diagnostic_count: Mapped[int | None] = mapped_column(BigInteger)
+    # Whether the parser gave the places where statements start, also if there are none. Without
+    # them, large code is split at lines. The places themselves are not stored.
+    has_statement_starts: Mapped[bool | None] = mapped_column(Boolean)
 
 
 class _PartOfFile:

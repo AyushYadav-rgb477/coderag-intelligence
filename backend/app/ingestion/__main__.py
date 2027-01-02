@@ -106,6 +106,11 @@ def _print_result(result: IngestionResult) -> None:
             f"Warning: {files.outcomes[ParseOutcome.PARTIAL]} files have syntax errors, so some of "
             "their symbols can be missing."
         )
+    if files.line_splitting:
+        print(
+            f"Warning: {files.line_splitting} files have too many statements or symbols to know "
+            "where statements start, so large code in them is split at lines."
+        )
     if files.fallbacks:
         reasons = ", ".join(f"{code.value}: {n}" for code, n in sorted(files.fallbacks.items()))
         print(

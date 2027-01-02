@@ -48,6 +48,12 @@ def upgrade() -> None:
         sa.Column("commit_id", sa.BigInteger(), nullable=False),
         sa.Column("parse_outcome", sa.Text(), nullable=True),
         sa.Column("diagnostic_count", sa.BigInteger(), nullable=True),
+        sa.Column("has_statement_starts", sa.Boolean(), nullable=True),
+        sa.CheckConstraint(
+            "(parse_outcome IS NULL) = (has_statement_starts IS NULL)"
+            " AND (parse_outcome <> 'failed' OR NOT has_statement_starts)",
+            name=op.f("ck_indexed_files_outcome_matches_statement_starts"),
+        ),
         sa.CheckConstraint(
             """
             (parse_outcome IS NULL AND diagnostic_count IS NULL) OR (parse_outcome IS NOT
