@@ -5,11 +5,15 @@ description = "Backend for CodeRAG Intelligence"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "alembic>=1.20.1,<1.21",
+    "huggingface-hub==2.9.0",
     "psycopg[binary]>=3.3.11,<3.4",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
+    "sentence-transformers==6.3.0",
     "sqlalchemy>=2.1.10,<2.2",
     "tokenizers==0.23.3",
+    "torch==2.16.0",
+    "transformers==5.27.1",
     "tree-sitter==0.27.0",
     "tree-sitter-python==0.25.0",
 ]
@@ -17,6 +21,16 @@ dependencies = [
 [tool.uv]
 # This is an application that runs from source, not a library to publish.
 package = false
+
+# The builds on PyPI for Linux need GPU libraries. This index has builds for the CPU
+# only. "explicit" keeps every other package on PyPI.
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
 [tool.ruff]
 line-length = 100
@@ -55,6 +69,9 @@ testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-ra --strict-config --strict-markers"
 filterwarnings = ["error"]
+markers = [
+    "real_model: needs the downloaded embedding model, and is skipped without it",
+]
 
 [dependency-groups]
 dev = [
