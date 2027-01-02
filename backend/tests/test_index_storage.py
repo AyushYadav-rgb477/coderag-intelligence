@@ -593,9 +593,9 @@ def test_deadline_between_any_steps_changes_nothing(
         with pytest.raises(OperationalError):
             ingest()
     checks = CountedDeadline.checks
-    # Two files with two checks each, two batches, the old index, the cleanup, and
-    # before and after the folders are replaced.
-    assert checks >= 10
+    # Two files with two checks each, two batches, the old index, the cleanup, before and after
+    # the transaction ID is read, and after the folders are replaced.
+    assert checks >= 11
 
     for number in range(1, checks + 1):
         monkeypatch.setattr(CountedDeadline, "checks", 0)

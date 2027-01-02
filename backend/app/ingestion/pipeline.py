@@ -118,6 +118,7 @@ def _ingest(
         deadline.check()
         # This also proves that the database connection still exists.
         transaction_id = current_transaction_id(connection)
+        deadline.check()
         storage.replace(fetched.path, fetched.commit_sha, transaction_id)
         try:
             deadline.check()  # The folders can be changed back only inside this block.
