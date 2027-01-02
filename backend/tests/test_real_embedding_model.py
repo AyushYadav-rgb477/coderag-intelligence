@@ -18,10 +18,14 @@ from app.config import Settings
 from app.embeddings.model import QUESTION_INSTRUCTION, EmbeddingInputError, Vector
 from app.embeddings.model_files import BGE_SMALL, check_model
 from app.embeddings.sentence_transformer import TOKENIZER_SAMPLE, SentenceTransformerModel
+from app.ingestion.deadline import Deadline
 
 pytestmark = pytest.mark.real_model
 
 BACKEND = Path(__file__).resolve().parents[1]
+# For each number of a vector. Padding changes the order of calculations, and so their rounding.
+BATCH_TOLERANCE = 1e-6
+
 TEXTS = [
     "x",
     TOKENIZER_SAMPLE,
@@ -178,3 +182,43 @@ def test_only_checked_settings_are_loaded(model: SentenceTransformerModel) -> No
     assert {parameter.device.type for parameter in parameters} == {"cpu"}
     assert {parameter.dtype for parameter in parameters} == {torch.float32}
     assert not model._loaded.training
+
+
+def assert_batches_are_like_single_texts(model: SentenceTransformerModel, texts: list[str]) -> None:
+    vectors = list(model.embed_chunks(iter(texts), Deadline(3600)))
+
+    assert len(vectors) == len(texts)
+    for vector, text in zip(vectors, texts, strict=True):
+        single = model.embed_chunk(text)
+        assert max(abs(a - b) for a, b in zip(vector, single, strict=True)) <= BATCH_TOLERANCE
+
+
+@pytest.mark.parametrize("count", [1, 7, 8, 9, 63, 64, 65])
+def test_batches_of_chunks_are_like_single_texts(
+    model: SentenceTransformerModel, count: int
+) -> None:
+    source = (BACKEND / "app/ingestion/repository_fetch.py").read_bytes()
+    parts = [*chunks(source), *text_chunks(source, target=128)]
+    texts = [embedding_text(chunk, source) for chunk in parts]
+
+    # Repeating them also gives duplicates and equal lengths.
+    selected = (texts * 3)[:count]
+    assert len(selected) == count
+    assert_batches_are_like_single_texts(model, selected)
+
+
+def test_batches_of_unusual_texts_are_like_single_texts(model: SentenceTransformerModel) -> None:
+    longest = "word " * (MAX_TOKENS - 2)
+    unknown = " ".join(["a" * 101] * (MAX_TOKENS - 2))
+    assert EmbeddingTokenizer().count_input(unknown) == MAX_TOKENS
+
+    # The shortest and the longest ones share a batch, so most of it is padding.
+    assert_batches_are_like_single_texts(model, [*TEXTS, longest, unknown, "x", longest])
+
+
+def test_a_batch_is_not_cut_off_or_accepted_when_too_long(
+    model: SentenceTransformerModel,
+) -> None:
+    texts = ["short", "word " * (MAX_TOKENS - 1)]
+    with pytest.raises(EmbeddingInputError, match="513 tokens"):
+        list(model.embed_chunks(texts, Deadline(3600)))

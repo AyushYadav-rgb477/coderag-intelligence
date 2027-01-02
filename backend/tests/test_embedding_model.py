@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import tomllib
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -33,10 +34,10 @@ def tokenizer() -> EmbeddingTokenizer:
 class BrokenModel(FakeEmbeddingModel):
     def __init__(self, vector: Vector) -> None:
         super().__init__()
-        self._vector = vector
+        self._result = vector
 
-    def _encode(self, text: str) -> Vector:
-        return self._vector
+    def _encode(self, texts: Sequence[str]) -> list[Vector]:
+        return [self._result] * len(texts)
 
 
 def words(count: int) -> str:

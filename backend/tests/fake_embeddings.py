@@ -2,6 +2,7 @@
 
 import hashlib
 import math
+from collections.abc import Sequence
 
 from app.chunking.tokenizer import EmbeddingTokenizer
 from app.embeddings.model import DIMENSIONS, EmbeddingModel, EmbeddingVersion, Vector
@@ -21,8 +22,11 @@ class FakeEmbeddingModel(EmbeddingModel):
     def version(self) -> EmbeddingVersion:
         return EmbeddingVersion("fake", "1")
 
-    def _encode(self, text: str) -> Vector:
-        self.inputs.append(text)
+    def _encode(self, texts: Sequence[str]) -> list[Vector]:
+        self.inputs.extend(texts)
+        return [self._vector(text) for text in texts]
+
+    def _vector(self, text: str) -> Vector:
         digest = hashlib.shake_256(text.encode()).digest(DIMENSIONS)
         values = [byte - 127.5 for byte in digest]  # Never 0, so the length is never 0.
         length = math.hypot(*values)
