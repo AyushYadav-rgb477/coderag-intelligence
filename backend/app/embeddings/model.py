@@ -127,8 +127,12 @@ class EmbeddingModel(ABC):
 
     def _read_window(self, source: Iterator[str], deadline: Deadline) -> list[_Input]:
         window: list[_Input] = []
-        # The order matters: ``zip`` must not take a text that it cannot use.
-        for position, text in zip(range(WINDOW_SIZE), source, strict=False):
+        for position in range(WINDOW_SIZE):
+            deadline.check()  # Also after counting the tokens of the text before.
+            try:
+                text = next(source)
+            except StopIteration:
+                break
             deadline.check()
             window.append(_Input(position, self._count_tokens(text, ""), text))
         deadline.check()

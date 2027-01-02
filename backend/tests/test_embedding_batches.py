@@ -40,8 +40,9 @@ class RecordingModel(FakeEmbeddingModel):
         deadline: ManualDeadline | None = None,
         expire_in_batch: int = 0,
         expire_while_loading: bool = False,
+        tokenizer: EmbeddingTokenizer = TOKENIZER,
     ) -> None:
-        super().__init__(TOKENIZER)
+        super().__init__(tokenizer)
         self.batches: list[list[str]] = []
         self.loads = 0
         self._deadline = deadline or ManualDeadline()
@@ -211,6 +212,42 @@ def test_deadline_while_texts_are_collected(read_before_end: int) -> None:
 
     assert len(read) == read_before_end  # No further text was read.
     assert len(model.batches) == complete_windows * 8
+
+
+def test_deadline_between_two_windows_reads_no_further_text() -> None:
+    deadline = ManualDeadline()
+    texts = texts_of(65)
+    source = iter(texts)
+    vectors = RecordingModel(deadline).embed_chunks(source, deadline)
+    assert list(islice(vectors, 64)) == expected(texts[:64])
+
+    deadline.expire()
+
+    with pytest.raises(IndexingTimeoutError):
+        next(vectors)
+    assert list(source) == texts[64:]
+
+
+@pytest.mark.parametrize("counted_before_end", [1, 2, 64])
+def test_deadline_while_tokens_are_counted(counted_before_end: int) -> None:
+    deadline = ManualDeadline()
+    counted = []
+
+    class SlowTokenizer(EmbeddingTokenizer):
+        def count_input(self, text: str) -> int:
+            counted.append(text)
+            if len(counted) == counted_before_end:
+                deadline.expire()
+            return super().count_input(text)
+
+    texts = texts_of(65)
+    source = iter(texts)
+    model = RecordingModel(deadline, tokenizer=SlowTokenizer())
+
+    with pytest.raises(IndexingTimeoutError):
+        next(model.embed_chunks(source, deadline))
+    assert list(source) == texts[counted_before_end:]
+    assert (model.loads, model.batches) == (0, [])
 
 
 @pytest.mark.parametrize("count", [0, 3])

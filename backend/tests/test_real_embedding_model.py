@@ -5,7 +5,7 @@ They use the model in the data folder of the application and never download it.
 
 import math
 import socket
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 import pytest
@@ -214,6 +214,28 @@ def test_batches_of_unusual_texts_are_like_single_texts(model: SentenceTransform
 
     # The shortest and the longest ones share a batch, so most of it is padding.
     assert_batches_are_like_single_texts(model, [*TEXTS, longest, unknown, "x", longest])
+
+
+def test_a_batch_with_the_most_padding_is_like_single_texts(
+    model: SentenceTransformerModel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    short = ["a", "b", "def", "x = 1", "return", "1", "import os"]
+    longest = "word " * (MAX_TOKENS - 2)
+    tokenizer = EmbeddingTokenizer()
+    assert max(map(tokenizer.count_input, short)) <= 5
+    assert tokenizer.count_input(longest) == MAX_TOKENS
+    batches = []
+    encode = SentenceTransformerModel._encode
+
+    def recorded(self: SentenceTransformerModel, texts: Sequence[str]) -> list[Vector]:
+        batches.append(len(texts))
+        return encode(self, texts)
+
+    monkeypatch.setattr(SentenceTransformerModel, "_encode", recorded)
+
+    assert_batches_are_like_single_texts(model, [longest, *short])
+
+    assert batches == [8] + [1] * 8  # One batch for all, then each text alone.
 
 
 def test_a_batch_is_not_cut_off_or_accepted_when_too_long(
