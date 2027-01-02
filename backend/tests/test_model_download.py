@@ -4,8 +4,10 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -76,6 +78,31 @@ def fetch_without_network(model: PinnedModel, file: ModelFile, directory: Path) 
 
 def fetch_wrong_content(model: PinnedModel, file: ModelFile, directory: Path) -> None:
     write(directory, file.name, b"x" * file.size)
+
+
+def fetch_and_watch_cleanup(model: PinnedModel, file: ModelFile, directory: Path) -> None:
+    """Add files that do not belong there, and fail if their names are collected before deletion."""
+    fetch(model, file, directory)
+    if file != model.files[-1]:
+        return
+    for number in range(3):
+        write(directory, f"extra-{number}", b"")
+        write(directory, f"extra-folder/extra-{number}", b"")
+    scandir, listdir = os.scandir, os.listdir
+
+    @contextmanager
+    def watched(path: Path) -> Iterator[Iterator[os.DirEntry[str]]]:
+        def one_by_one() -> Iterator[os.DirEntry[str]]:
+            for entry in entries:
+                yield entry
+                if entry.name.startswith("extra") and entry.name in listdir(path):
+                    raise AssertionError(f"{entry.name} was still there when the next was read")
+
+        with scandir(path) as entries:
+            yield one_by_one()
+
+    patch.object(os, "scandir", watched).start()
+    patch.object(os, "listdir", side_effect=AssertionError("read a whole folder at once")).start()
 
 
 def fetched(data_dir: Path) -> list[str]:
@@ -347,6 +374,74 @@ def test_a_linked_folder_is_rejected_and_its_target_is_kept(
     download_model(tmp_path, MODEL, fetch)
 
     assert sorted(path.name for path in target.rglob("*")) == before
+    check_model(MODEL, tmp_path)
+
+
+def contents(directory: Path) -> dict[str, bytes | None]:
+    """Everything in a folder, with ``None`` for folders."""
+    return {
+        str(path.relative_to(directory)): path.read_bytes() if path.is_file() else None
+        for path in directory.rglob("*")
+    }
+
+
+@pytest.mark.parametrize("behind_link", ["nothing", "private file", "complete model"])
+@pytest.mark.parametrize("level", ["models", "models/tiny-model"])
+def test_a_link_above_the_model_is_rejected_and_its_target_is_kept(
+    tmp_path: Path, level: str, behind_link: str
+) -> None:
+    data_dir, outside = tmp_path / "data", tmp_path / "outside"
+    link = data_dir / level
+    target = outside / MODEL.directory(data_dir).relative_to(link)
+    outside.mkdir()
+    if behind_link == "private file":
+        target.mkdir(parents=True)
+        write(target, "private.txt", b"private")
+    elif behind_link == "complete model":
+        target.mkdir(parents=True)
+        for name, content in CONTENTS.items():
+            write(target, name, content)
+    link.parent.mkdir(parents=True)
+    make_link(link, outside)
+    before = contents(outside)
+
+    with pytest.raises(ModelDownloadError, match=f"'{link.name}' is a link"):
+        download_model(data_dir, MODEL, fetch)
+    with pytest.raises(ModelFilesError, match=f"'{link.name}' is a link"):
+        check_model(MODEL, data_dir)
+
+    assert contents(outside) == before  # Also without a lock file or new folders.
+
+
+def test_a_linked_lock_file_is_rejected(tmp_path: Path) -> None:
+    directory = MODEL.directory(tmp_path)
+    directory.parent.mkdir(parents=True)
+    target = tmp_path / "outside"
+    make_link(directory.with_name("0123abcd.lock"), target)
+
+    with pytest.raises(ModelDownloadError, match=r"'0123abcd\.lock' is a link"):
+        download_model(tmp_path, MODEL, fetch)
+
+    assert not target.exists()
+
+
+def test_a_linked_folder_of_a_partial_download_is_replaced(tmp_path: Path) -> None:
+    partial = partial_directory(tmp_path)
+    partial.parent.mkdir(parents=True)
+    target = tmp_path / "outside"
+    target.mkdir()
+    write(target, "private.txt", b"private")
+    make_link(partial, target)
+
+    download_model(tmp_path, MODEL, fetch)
+
+    assert contents(target) == {"private.txt": b"private"}
+    check_model(MODEL, tmp_path)
+
+
+def test_cleanup_reads_and_deletes_one_entry_at_a_time(tmp_path: Path) -> None:
+    download_model(tmp_path, MODEL, fetch_and_watch_cleanup)
+
     check_model(MODEL, tmp_path)
 
 

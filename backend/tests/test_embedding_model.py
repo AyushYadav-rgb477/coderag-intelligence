@@ -15,6 +15,7 @@ from app.embeddings.model import (
     QUESTION_INSTRUCTION,
     EmbeddingError,
     EmbeddingInputError,
+    EmbeddingModel,
     Vector,
 )
 from app.embeddings.model_files import BGE_SMALL, ModelFilesError
@@ -139,6 +140,20 @@ def test_a_damaged_model_is_never_loaded(tmp_path: Path, monkeypatch: pytest.Mon
 
     with pytest.raises(ModelFilesError, match="has the wrong content"):
         SentenceTransformerModel(tmp_path).embed_chunk("text")
+
+
+@pytest.mark.parametrize("state", ["missing", "corrupted"])
+def test_callers_of_the_interface_need_only_its_own_error(tmp_path: Path, state: str) -> None:
+    if state == "corrupted":
+        directory = BGE_SMALL.directory(tmp_path)
+        directory.mkdir(parents=True)
+        (directory / "config.json").write_bytes(b"{}")
+    model: EmbeddingModel = SentenceTransformerModel(tmp_path)
+
+    with pytest.raises(EmbeddingError, match=r"python -m app\.embeddings download"):
+        model.embed_chunk("text")
+    with pytest.raises(EmbeddingError, match=r"python -m app\.embeddings download"):
+        model.embed_question("text")
 
 
 def test_wrong_input_does_not_load_the_model(tmp_path: Path) -> None:
