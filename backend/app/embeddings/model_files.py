@@ -11,12 +11,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app.chunking.tokenizer import TOKENIZER_SHA256
+from app.embeddings.model import EmbeddingError
 
 DOWNLOAD_COMMAND = "uv run python -m app.embeddings download"
 
 
-class ModelFilesError(Exception):
-    """The model cannot be used. The message can be shown to users."""
+class ModelFilesError(EmbeddingError):
+    """The files of the model cannot be used. The message can be shown to users."""
 
 
 @dataclass(frozen=True, slots=True)
